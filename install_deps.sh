@@ -141,7 +141,6 @@ elif command -v pacman >/dev/null; then
     libxft \
     libxinerama \
     libxrender \
-    libzstd \
     lz4 \
     make \
     openssl \
