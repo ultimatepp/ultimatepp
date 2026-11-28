@@ -1,4 +1,4 @@
-name: macOS build (Arm64)
+name: macOS build (arm64)
 
 on:
   workflow_dispatch:

@@ -38,7 +38,7 @@ jobs:
         include:
           - name: Windows Server 2025 (x64)
             runner: windows-2025
-          - name: Windows 11 (Arm64)
+          - name: Windows 11 (arm64)
             runner: windows-11-arm
     runs-on: windows-latest
     steps:
