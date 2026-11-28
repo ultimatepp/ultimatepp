@@ -5,15 +5,17 @@ on:
   push:
     branches:
       - master
+  pull_request:
+    branches:
+      - master
+      - stable
 
 permissions:
   contents: read
 
 jobs:
   build-mac:
-    runs-on: macos-latest
-    env:
-      NUMBER_OF_CPUS: 4
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v6
       - name: Install dependencies
@@ -22,4 +24,3 @@ jobs:
         run: make umk
       - name: Build TheIDE
         run: make theide
-

@@ -5,12 +5,24 @@ on:
   push:
     branches:
       - master
+  pull_request:
+    branches:
+      - master
+      - stable
 
 permissions:
   contents: read
 
 jobs:
   build-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows Server 2025 (x64)
+            runner: windows-2025
+          - name: Windows 11 (Arm64)
+            runner: windows-11-arm
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6

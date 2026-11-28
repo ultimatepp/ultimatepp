@@ -5,15 +5,28 @@ on:
   push:
     branches:
       - master
+  pull_request:
+    branches:
+      - master
+      - stable
 
 permissions:
   contents: read
 
 jobs:
   build-linux:
-    runs-on: ubuntu-latest
-    env:
-      NUMBER_OF_CPUS: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 26.04
+            runner: ubuntu-26.04
+            container: ""
+          - name: Fedora 45
+            runner: ubuntu-26.04
+            container: fedora:45
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container || '' }}
     steps:
       - uses: actions/checkout@v6
       - name: Install dependencies
@@ -22,4 +35,3 @@ jobs:
         run: make umk
       - name: Build TheIDE
         run: make theide
-
