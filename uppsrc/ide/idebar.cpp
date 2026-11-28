@@ -902,7 +902,7 @@ void Ide::AssistMenu(Bar& menu)
 {
 	LTIMESTOP("AssistMenu");
 	menu.Add(!designer, AK_ASSIST, [this] { editor.Assist(true); });
-	menu.Add(!designer, AK_AI, [this] { AIChat(); });
+	menu.Add(!designer, AK_AI, IdeImg::AI(), [this] { AIChat(); });
 	auto& m = menu.Add(!designer, AK_JUMPS, [this] { ContextGoto(); });
 	if(IsInLogFile())
 		m.Text("Try to find the source of log line");

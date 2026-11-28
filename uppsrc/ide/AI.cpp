@@ -35,12 +35,16 @@ void Ide::AI_Start(const String& instructions, const String& prompt, const Strin
 	ai_error.Clear();
 	ai_result.Clear();
 	ai_working = true;
+	ai_stop = false;
 	
 	AI_Do();
 }
 
 bool Ide::AI_Do()
 {
+	if(ai_stop)
+		ai_error = "Canceled by user";
+
 	if(ai_error.GetCount() || !ai_working)
 		return true;
 
@@ -261,14 +265,13 @@ void Ide::AIPrompt2(const String& prompt)
 
 	ai_processing_prompt = true;
 	AI_Start(general_instructions, p, ai_prev);
-	ai_prompt.Disable();
+	ai_prompt.SetReadOnly();
 	ai_cancel.Show();
 	ai_animation.Show();
 }
 
 Image AInimation()
 {
-	RTIMESTOP("GEN");
 	int q = DPI(30);
 	ImagePainter p(q, q);
 	q /= 2;
@@ -298,11 +301,11 @@ void Ide::AIPeriodic()
 		ai_animation.SetImage(AInimation());
 		if(AI_DoMore()) {
 			if(ai_error.GetCount())
-				AIAppendOutput("[@r " + ai_error);
+				AIAppendOutput("[@r " + ai_error + "&]");
 			else
 				AIAppendOutput(AIResult());
 			ai_processing_prompt = false;
-			ai_prompt.Enable();
+			ai_prompt.SetEditable();
 			ai_prompt <<= Null;
 			ai_cancel.Hide();
 			ai_animation.Hide();
