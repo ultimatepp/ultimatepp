@@ -25,10 +25,16 @@ jobs:
           - name: Fedora 45
             runner: ubuntu-26.04
             container: fedora:45
+          - name: Arch Linux
+            runner: ubuntu-26.04
+            container: archlinux:base-devel
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container || '' }}
     steps:
       - uses: actions/checkout@v6
+      - name: Install base tools in Fedora
+        if: contains(matrix.container, 'fedora')
+        run: dnf install -y make tar sudo
       - name: Install dependencies
         run: make deps RUN_ARGS="--non-interactive"
       - name: Build umk
