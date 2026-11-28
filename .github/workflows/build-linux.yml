@@ -14,25 +14,38 @@ permissions:
   contents: read
 
 jobs:
+  prepare-matrix:
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        shell: bash
+        run: |
+          base='[
+            {"name":"Ubuntu 26.04 (x64)","runner":"ubuntu-26.04","container":""},
+            {"name":"Ubuntu 26.04 (arm64)","runner":"ubuntu-26.04-arm","container":""}
+          ]'
+          extra='[
+            {"name":"Fedora 45 (x64)","runner":"ubuntu-26.04","container":"fedora:45"},
+            {"name":"Arch Linux (x64)","runner":"ubuntu-26.04","container":"archlinux:base-devel"}
+          ]'
+          if [ "${{ github.ref }}" = "refs/heads/master" ]; then
+            merged=$(jq -cn --argjson a "$base" --argjson b "$extra" '$a + $b')
+          else
+            merged="$base"
+          fi
+          echo "matrix=$merged" >> "$GITHUB_OUTPUT"
+
   build-linux:
+    needs: prepare-matrix
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Ubuntu 26.04 (x64)
-            runner: ubuntu-26.04
-            container: ""
-          - name: Ubuntu 26.04 (arm64)
-            runner: ubuntu-26.04-arm
-            container: ""
-          - name: Fedora 45 (x64)
-            runner: ubuntu-26.04
-            container: fedora:45
-          - name: Arch Linux (x64)
-            runner: ubuntu-26.04
-            container: archlinux:base-devel
+        include: ${{ fromJSON(needs.prepare-matrix.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container || '' }}
+    container:
+      image: ${{ matrix.container || '' }}
     steps:
       - uses: actions/checkout@v6
       - name: Install base tools in Fedora
