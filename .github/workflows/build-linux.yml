@@ -5,15 +5,41 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+  pull_request:
+    branches:
+      - master
+      - stable
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-linux:
-    runs-on: ubuntu-latest
-    env:
-      NUMBER_OF_CPUS: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 26.04 (x64)
+            runner: ubuntu-26.04
+          - name: Ubuntu 26.04 (arm64)
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
       - name: Install dependencies
@@ -22,4 +48,3 @@ jobs:
         run: make umk
       - name: Build TheIDE
         run: make theide
-

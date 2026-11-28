@@ -1,19 +1,34 @@
-name: macOS build
+name: macOS build (arm64)
 
 on:
   workflow_dispatch:
   push:
     branches:
       - master
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+  pull_request:
+    branches:
+      - master
+      - stable
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+
 
 permissions:
   contents: read
 
 jobs:
   build-mac:
-    runs-on: macos-latest
-    env:
-      NUMBER_OF_CPUS: 4
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v6
       - name: Install dependencies
@@ -22,4 +37,3 @@ jobs:
         run: make umk
       - name: Build TheIDE
         run: make theide
-
