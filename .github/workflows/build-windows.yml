@@ -5,10 +5,23 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
   pull_request:
     branches:
       - master
       - stable
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+
 
 permissions:
   contents: read

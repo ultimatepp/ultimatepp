@@ -5,13 +5,29 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
   pull_request:
     branches:
       - master
       - stable
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   prepare-matrix:
@@ -33,7 +49,7 @@ jobs:
           if [ "${{ github.ref }}" = "refs/heads/master" ]; then
             merged=$(jq -cn --argjson a "$base" --argjson b "$extra" '$a + $b')
           else
-            merged="$base"
+            merged=$(printf '%s' "$base" | jq -c '.')
           fi
           echo "matrix=$merged" >> "$GITHUB_OUTPUT"
 
