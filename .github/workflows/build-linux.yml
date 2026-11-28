@@ -19,13 +19,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Ubuntu 26.04
+          - name: Ubuntu 26.04 (x64)
             runner: ubuntu-26.04
             container: ""
-          - name: Fedora 45
+          - name: Ubuntu 26.04 (arm64)
+            runner: ubuntu-26.04-arm
+            container: ""
+          - name: Fedora 45 (x64)
             runner: ubuntu-26.04
             container: fedora:45
-          - name: Arch Linux
+          - name: Arch Linux (x64)
             runner: ubuntu-26.04
             container: archlinux:base-devel
     runs-on: ${{ matrix.runner }}
