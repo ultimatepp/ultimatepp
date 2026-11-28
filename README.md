@@ -2,9 +2,9 @@
 
 ![alt text](uppbox/uppweb/Resources/Images/Logo.png?raw=true "U++ Logo")
 
-[![Windows Build](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-windows.yml/badge.svg?branch=master)](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-windows.yml)
-[![Linux Build](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-linux.yml/badge.svg?branch=master)](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-linux.yml)
-[![macOS Build](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-macos.yml/badge.svg?branch=master)](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-macos.yml)
+[![Windows](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-windows.yml/badge.svg?branch=master)](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-windows.yml)
+[![Linux](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-linux.yml/badge.svg?branch=master)](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-linux.yml)
+[![macOS](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-macos.yml/badge.svg?branch=master)](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-macos.yml)
 [![U++ Discord](https://img.shields.io/discord/1046445457951424612)](https://discord.gg/8XzqQzXZzb)
 ![GitHub release (with filter)](https://img.shields.io/github/v/release/ultimatepp/ultimatepp)
 [![License](https://img.shields.io/badge/License-BSD_2--Clause-orange.svg)](https://opensource.org/licenses/BSD-2-Clause)
