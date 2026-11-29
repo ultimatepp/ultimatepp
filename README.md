@@ -144,10 +144,12 @@ make theide
 
 #### Windows
 
-On Windows, run `install.ps1` from PowerShell. The script installs the required toolchain and dependencies locally in the repository.
+On Windows, run `install.ps1` to install the required toolchain and dependencies locally in the repository:
 ```ps
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+Alternatively, double-click install.bat to start the installation.
 
 #### Summary
 
