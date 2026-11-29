@@ -126,6 +126,8 @@ UppHub conceptually is very similar to the package manager concept known from ot
 
 ### Building
 
+#### POSIX (GNU/Linux, FreeBSD, macOS)
+
 To get started with the U++ framework and this repository, you need to build umk (the U++ command-line build tool) and TheIDE using the included Makefile. Please run:
 ```bash
 make
@@ -139,6 +141,15 @@ make deps
 make umk
 make theide
 ```
+
+#### Windows
+
+On Windows, run `install.ps1` from PowerShell. The script installs the required toolchain and dependencies locally in the repository.
+```ps
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+#### Summary
 
 Upon completion, both TheIDE and umk executables will be available in the repository root directory. Launch TheIDE to start exploring the U++ framework and ecosystem!
 
