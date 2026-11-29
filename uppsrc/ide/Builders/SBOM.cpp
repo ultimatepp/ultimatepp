@@ -199,10 +199,11 @@ protected:
 	// WINDOWS TOOLCHAIN FAMILY
 	// ------------------------------------------------------------------------
 
-	String MingwCrtVersion();
+	// Toolchain runtime versions are no longer probed at runtime: the
+	// llvm-mingw components come from bin/clang/sbom/upstream-components.json.
+	// (MSVC CRT/SDK probing below is retained for the MSVC branch.)
 	String MsvcCrtVersion();
 	String WindowsSdkVersion();
-	String ClangVersion();
 	String FindUpwards(const String& dir, const String& filename, int maxdepth);
 
 	// ------------------------------------------------------------------------
@@ -1196,36 +1197,8 @@ String SBOMContext::VcpkgPedigreeCommit(const SBOMComponent& m, String& viaTag)
 }
 
 // ============================================================================
-// WINDOWS TOOLCHAIN IMPLEMENTATION
+// NEUTRAL TIERING / DISPATCH HELPERS
 // ============================================================================
-
-String SBOMContext::MingwCrtVersion()
-{
-	String maj, min, fix;
-	Vector<String> path = Split(bm.Get("PATH", ""), ';');
-	for(String p : path){
-		String s = LoadFile(GetFileFolder(p) + "/include/_mingw_mac.h");
-		if(!s.IsEmpty()){
-			auto M = [&](const char *n) {
-				int m = s.FindAfter(n);
-				if(m >= 0){
-					String ss = s.Mid(m, 50);
-					ss.Replace("\t"," ");
-					Vector<String> v = Split(ss, '\n', true);
-					if(v.GetCount()) return TrimBoth(v[0]);
-				}
-				return String();
-			};
-			if((maj = M("__MINGW64_VERSION_MAJOR")).GetCount()) {
-				if((min = M("__MINGW64_VERSION_MINOR")).GetCount())
-					if((fix = M("__MINGW64_VERSION_BUGFIX")).GetCount())
-						min << '.' << fix;
-				return maj + '.' + min;
-			}
-		}
-	}
-	return String();
-}
 
 // Walks up from <dir> looking for <filename>. Used to locate SDKManifest.xml,
 // which sits above the INCLUDE entries (<...>\Include\<sdkver>\ucrt) rather
@@ -1310,56 +1283,6 @@ String SBOMContext::WindowsSdkVersion()
 			return v;
 	}
 	return String();
-}
-
-// "clang version 23.1.3 (https://github.com/llvm/llvm-project.git 0d261d1...)"
-// "Ubuntu clang version 18.1.3 (1ubuntu1)"  -> bare "18.1.3"
-// Probed through the builder so the build method's PATH applies.
-// "clang version 23.1.3 (https://github.com/llvm/llvm-project.git 0d261d1...)"
-// "Ubuntu clang version 18.1.3 (1ubuntu1)"  -> bare "18.1.3"
-// cc has no path, so the build method's PATH is walked — the same
-// mechanism as MingwCrtVersion(). Same ';' split caveat as there.
-String SBOMContext::ClangVersion()
-{
-	Vector<String> path = Split(bm.Get("PATH", ""), ';');
-	for(String p : path) {
-		p = TrimBoth(p);
-		if(!p.GetCount())
-			continue;
-		String exe = AppendFileName(p, cc);
-		if(!FileExists(exe)) {
-#ifdef PLATFORM_WIN32
-			exe << ".exe";
-			if(!FileExists(exe))
-#endif
-				continue;
-		}
-		LDUMP(exe);
-		String call = "\"" + exe + "\" --version";
-		LDUMP(call);
-		
-		String out = Sys("\"" + exe + "\" --version");
-		int q = out.Find("clang version ");
-		if(q < 0)
-			continue;
-		q += 14;
-		int e = q;
-		while(e < out.GetCount() && (IsDigit(out[e]) || out[e] == '.'))
-			e++;
-		String v = out.Mid(q, e - q);
-		if(v.GetCount())
-			return v;
-	}
-	// cc not under the build method PATH (system-wide compiler): bare name
-	String out = Sys(cc + " --version");
-	int q = out.Find("clang version ");
-	if(q < 0)
-		return String();
-	q += 14;
-	int e = q;
-	while(e < out.GetCount() && (IsDigit(out[e]) || out[e] == '.'))
-		e++;
-	return out.Mid(q, e - q);
 }
 
 // ============================================================================
@@ -2056,93 +1979,43 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 	// llvm-mingw is two independently versioned, independently CVE-tracked
 	// halves: LLVM/clang (compiler, compiler-rt, libc++, libunwind) and the
 	// mingw-w64 runtime (CRT). Collapsing them loses real signal, so both are
-	// emitted. No object/archive-member enumeration — nothing below component
-	// level is separately monitorable or updatable.
+	// emitted. Their metadata is maintained by the toolchain itself in
+	// bin/clang/sbom/upstream-components.json (regenerated on every
+	// toolchain update) and is read fresh at every SBOM generation; when
+	// the file is absent or unreadable, the components are simply not
+	// emitted - the official toolchain ships the file. Deployment mode is
+	// decided here, not by the file: these runtimes are always statically
+	// linked into the binary.
 	else if(win_target && clang) {
-		static const char *LLVM_REF  = "org.llvm.runtimes";
-		static const char *MINGW_REF = "org.mingw.w64-crt";
-
-		bool fresh;
-		CompIdxExt(LLVM_REF, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.type     = "library";
-			m.bom_ref  = LLVM_REF;
-			m.name     = "LLVM runtimes";
-			m.version  = ClangVersion();
-			m.licenses << "Apache-2.0 WITH LLVM-exception";
-			m.external = T_STATIC_THIRD_PARTY;
-			m.homepage = "https://github.com/mstorsjo/llvm-mingw";
-			m.originUrl = "https://github.com/mstorsjo/llvm-mingw";
-			m.vcsUrl = "https://github.com/llvm/llvm-project";
-			// The runtimes' source lives in llvm-project, not the
-			// llvm-mingw aggregate: vcs points there, homepage/distribution
-			// stay on the aggregate (the obtainable artifact).
-			// purl @version is the real tag (llvmorg-...), intentionally
-			// not mirroring the human version — the machine pin. No
-			// subpath: the aggregate spans libcxx/libcxxabi/libunwind/
-			// compiler-rt; the tag pins the whole repo state.
-			// Resolve the tag to its commit once; refs/tags archives float
-			// on tag retarget, so they are the offline-resolution fallback.
-			// No hash slots: a commit id is an identifier, not a digest.
-			String srcUrl = "https://github.com/llvm/llvm-project";
-			String vstring = "llvmorg-" + m.version;
-			String sha;
-			if(m.version.GetCount()){
-				sha = GitTagCommit(srcUrl, vstring);
-				m.purl = "pkg:github/llvm/llvm-project@" + (sha.GetCount() ? sha : vstring);
+		Value upstream = ParseJSON(LoadFile(
+			GetExeDirFile("bin/clang/sbom/upstream-components.json")));
+		if(upstream.Is<ValueArray>())
+			for(Value entry : upstream) {
+				String nm = entry["name"];
+				ReadCDXComponent(entry, 0);        // metadata + main-app edge
+				int ci = ci_ext.Get(nm, -1);
+				if(ci < 0)
+					continue;
+				cs[ci].external = T_STATIC_THIRD_PARTY;
+				// CDXExtRefs folds the first of vcs/distribution into
+				// originUrl (here: the vcs URL) and drops the other.
+				// Restore the distinction the way the fragment declares
+				// it: vcs -> the component's upstream source repo,
+				// distribution -> the llvm-mingw aggregate (the
+				// obtainable artifact), website -> homepage.
+				for(Value r : entry["externalReferences"]) {
+					String ty = r["type"], url = r["url"];
+					if(ty == "vcs")
+						cs[ci].vcsUrl = url;
+					else if(ty == "distribution")
+						cs[ci].originUrl = url;
+				}
+				// The CRT calls ucrtbase.dll and libunwind unwinds through
+				// ntdll (RtlUnwind); both resolve inside the OS node.
+				AddDependency(cs[ci], "com.microsoft.windows");
 			}
-			String archive = sha.GetCount()
-				? srcUrl + "/archive/" + sha + ".zip"
-				: srcUrl + "/archive/refs/tags/" + vstring + ".zip";
-			m.sourceDistributions << Tuple<String, String, String>(archive, String(), String());
-		}
-		if(own_ci[0] >= 0)
-			AddDependency(cs[own_ci[0]], LLVM_REF);
-
-		CompIdxExt(MINGW_REF, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.type     = "library";
-			m.bom_ref  = MINGW_REF;
-			m.name     = "mingw-w64 C runtime";
-			m.version  = MingwCrtVersion();
-			m.licenses << "ZPL-2.1";
-			m.external = T_STATIC_THIRD_PARTY;
-			m.homepage = "https://github.com/mstorsjo/llvm-mingw";
-			m.originUrl = "https://github.com/mstorsjo/llvm-mingw";
-			m.vcsUrl = "https://github.com/mingw-w64/mingw-w64";
-			// Component == repo: github purl with the real v-tag, the one
-			// case where owner/repo/version all resolve natively.
-			String srcUrl = "https://github.com/mingw-w64/mingw-w64";
-			String vstring = "v" + m.version;
-			String sha;
-			if(m.version.GetCount()){
-				sha = GitTagCommit(srcUrl, vstring);
-				m.purl = "pkg:github/mingw-w64/mingw-w64@" + (sha.GetCount() ? sha : vstring);
-			}
-			String archive = sha.GetCount()
-				? srcUrl + "/archive/" + sha + ".zip"
-				: srcUrl + "/archive/refs/tags/" + vstring + ".zip";
-			m.sourceDistributions << Tuple<String, String, String>(archive, String(), String());
-		}
-		if(own_ci[0] >= 0)
-			AddDependency(cs[own_ci[0]], MINGW_REF);
-					
-		// mingw-w64 CRT links against ucrtbase.dll; the LLVM aggregate's
-		// libc++ calls the UCRT and libunwind unwinds through ntdll
-		// (RtlUnwind). Both resolve inside the OS node, so the known
-		// llvm-mingw UCRT dependency is expressed as an edge rather than
-		// as a component we cannot version honestly.
-		static const char *OS_REF_L = "com.microsoft.windows";
-		int lq = ci_ext.Get(LLVM_REF, -1);
-		if(lq >= 0)
-			AddDependency(cs[lq], OS_REF_L);
-		int mq = ci_ext.Get(MINGW_REF, -1);
-		if(mq >= 0)
-			AddDependency(cs[mq], OS_REF_L);
 	}
-	
+
 	// Platform component — emitted last, after the CRT/toolchain block.
 	// The OS node closes the graph: everything above it is either shipped
 	// payload or a component that resolves into it. Edges targeting
