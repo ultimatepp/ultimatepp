@@ -35,12 +35,6 @@ switch ($arch) {
         $buildMethod = "CLANGarm64"
         $mingitPattern = "MinGit-*-arm64.zip"
     }
-    "x86" {
-        $llvmArch = "i686"
-        $triplet = "x86-mingw-static-release"
-        $buildMethod = "CLANG"
-        $mingitPattern = "MinGit-*-32-bit.zip"
-    }
     default {
         throw "Unsupported architecture '$arch'."
     }
