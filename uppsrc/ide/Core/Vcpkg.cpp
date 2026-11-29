@@ -3,7 +3,7 @@
 String VcpkgExe()
 {
 #ifdef PLATFORM_WIN32
-	return GetExeFolder() + "/vcpkg/vcpkg.exe";
+	return GetExeFolder() + "/bin/vcpkg/vcpkg.exe";
 #else
 	return GetHomeDirFile("vcpkg/vcpkg");
 #endif
@@ -17,7 +17,7 @@ bool IsVcpkgInstalled()
 bool InstallVcpkg(Function<int(const String&, const String& chdir)> sys)
 {
 #ifdef PLATFORM_WIN32
-	String exedir = GetExeFolder();
+	String exedir = GetFileDirectory(VcpkgExe());
 	return sys("git clone https://github.com/microsoft/vcpkg.git", exedir) == 0 &&
 	       sys("cmd /c \"" + exedir + "/vcpkg/bootstrap-vcpkg.bat\"", Null) == 0;
 #else
