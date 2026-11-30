@@ -324,7 +324,6 @@ void Ide::AIPeriodic()
 
 String Ide::AIResult()
 {
-	DDUMP(ai_result);
 	for(;;) {
 		int q = ai_result.Find("🖹");
 		if(q >= 0) {
@@ -336,8 +335,6 @@ String Ide::AIResult()
 					if(c2 >= 0) {
 						String path = ai_result.Mid(q, e - q);
 						String code = ai_result.Mid(c1, c2 - c1);
-						DUMP(path);
-						DUMP(code);
 						ai_result.Remove(c1, c2 - c1);
 						continue;
 					}
