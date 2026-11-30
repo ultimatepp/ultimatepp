@@ -5,12 +5,41 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+  pull_request:
+    branches:
+      - master
+      - stable
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows Server 2025 (x64)
+            runner: windows-2025
+          - name: Windows 11 (arm64)
+            runner: windows-11-arm
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6

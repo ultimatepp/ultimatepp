@@ -2,8 +2,10 @@
 
 ![alt text](uppbox/uppweb/Resources/Images/Logo.png?raw=true "U++ Logo")
 
-[![CircleCI](https://dl.circleci.com/status-badge/img/gh/ultimatepp/ultimatepp/tree/master.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/ultimatepp/ultimatepp/tree/master)
-[![U++ Discord](https://img.shields.io/discord/1046445457951424612)](https://discord.gg/8XzqQzXZzb)
+[![Linux](https://img.shields.io/github/actions/workflow/status/ultimatepp/ultimatepp/build-linux.yml?branch=master&label=Linux&logo=linux&logoColor=white)](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-linux.yml)
+[![Windows](https://img.shields.io/github/actions/workflow/status/ultimatepp/ultimatepp/build-windows.yml?branch=master&label=%F0%9F%AA%9F%20Windows)](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-windows.yml)
+[![macOS](https://img.shields.io/github/actions/workflow/status/ultimatepp/ultimatepp/build-macos.yml?branch=master&label=macOS&logo=apple&logoColor=white)](https://github.com/ultimatepp/ultimatepp/actions/workflows/build-macos.yml)
+[![U++ Discord](https://img.shields.io/discord/1046445457951424612?color=5865F2&logo=discord&logoColor=white)](https://discord.gg/8XzqQzXZzb)
 ![GitHub release (with filter)](https://img.shields.io/github/v/release/ultimatepp/ultimatepp)
 [![License](https://img.shields.io/badge/License-BSD_2--Clause-orange.svg)](https://opensource.org/licenses/BSD-2-Clause)
 
