@@ -3,8 +3,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $root = $PSScriptRoot
+Set-Location $root
 $state = Join-Path $root ".install"
 $clang = Join-Path $root "bin\clang"
 $mingit = Join-Path $root "bin\mingit"
@@ -60,13 +62,6 @@ function Test-Step([string] $Name) {
 
 function Complete-Step([string] $Name) {
     Set-Content -Path (Join-Path $state "done-$Name") -Value "done"
-}
-
-function Invoke-Checked([scriptblock] $Command) {
-    & $Command
-    if ($LASTEXITCODE -ne 0) {
-        throw "Command failed with exit code $LASTEXITCODE."
-    }
 }
 
 # MinGit
@@ -205,7 +200,7 @@ if (-not (Test-Step "umk")) {
         }
     }
 
-    $args = @(
+    $clangArgs = @(
         "-O2", "-std=c++17", "-DflagMAIN", "-DflagWIN32",
         "-Iuppsrc", "-I.", "-I$includeDir",
         "mkumk_blitz.cpp",
@@ -226,7 +221,8 @@ if (-not (Test-Step "umk")) {
         "-lgdi32", "-luser32", "-lusp10", "-lole32", "-loleaut32", "-luuid",
         "-lws2_32", "-ladvapi32", "-lmpr", "-lwinmm"
     )
-    & $cxx @args
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $root "umk.exe")
+    & $cxx @clangArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $root "umk.exe"))) {
         throw "Building umk failed."
     }
