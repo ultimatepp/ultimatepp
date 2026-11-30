@@ -1538,22 +1538,49 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 
 	// Walk components[] (plus any nested components[], legal in CycloneDX),
 	// then apply dependencies[] edges by bom-ref. Edges run last so refs
-	// resolve regardless of declaration order; unknown refs are ignored —
-	// the graph stays closed.
+	// resolve regardless of declaration order. Refs may point outside this
+	// document: to workspace packages (their bom_ref == package name,
+	// already registered in ci_ext) or to components that appear later —
+	// e.g. the toolchain block defines upstream identities from
+	// bin/clang/sbom/upstream-components.json at graph close. Unresolved
+	// refs travel as raw strings; emission drops edges whose target never
+	// materialized (alive-set filter), so the graph stays closed.
 	auto ReadCDXDocument = [&](Value doc, int pi) {
 		for(Value c : doc["components"]) {
 			ReadCDXComponent(c, pi);
 			for(Value c2 : c["components"])       // nested sub-components
 				ReadCDXComponent(c2, pi);
 		}
+		// Ref resolver: fragment-local components first (bom-ref may
+		// differ from name), then workspace packages (bom_ref == name,
+		// recorded in own_ci but NOT in ci_ext — packages never pass
+		// through CompIdxExt). Returns -1 when unknown; bom_ref then
+		// carries the raw string, filtered out at emission unless a
+		// later block (e.g. the toolchain) defines it.
+		auto ResolveRef = [&](const String& nm, String& bom_ref) -> int {
+			int ci = cdx_ref_idx.Get(nm, -1);
+			if(ci >= 0) {
+				bom_ref = cs[ci].bom_ref;
+				return ci;
+			}
+			for(int k = 0; k < own_ci.GetCount(); k++)
+				if(own_ci[k] >= 0 && cs[own_ci[k]].name == nm) {
+					bom_ref = cs[own_ci[k]].bom_ref;
+					return own_ci[k];
+				}
+			bom_ref = nm;
+			return -1;
+		};
 		for(Value d : doc["dependencies"]) {
-			int from = cdx_ref_idx.Get(String(d["ref"]), -1);
+			String from_ref;
+			int from = ResolveRef(String(d["ref"]), from_ref);
 			if(from < 0)
-				continue;
+				continue;                         // source must exist to own an edge
 			for(Value t : d["dependsOn"]) {
-				int to = cdx_ref_idx.Get(String(t), -1);
-				if(to >= 0 && to != from)
-					AddDependency(cs[from], cs[to].bom_ref);
+				String to_ref;
+				int ti = ResolveRef(String(t), to_ref);
+				if(to_ref != from_ref)
+					AddDependency(cs[from], to_ref);
 			}
 		}
 	};
@@ -1984,19 +2011,54 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 	// toolchain update) and is read fresh at every SBOM generation; when
 	// the file is absent or unreadable, the components are simply not
 	// emitted - the official toolchain ships the file. Deployment mode is
-	// decided here, not by the file: these runtimes are always statically
-	// linked into the binary.
-	else if(win_target && clang) {
+	// decided here, not by the file: statically linked when the CLANG
+	// build method itself linked these runtimes into the binary; when the
+	// toolchain contributed only bundled runtime DLLs (e.g. libclang.dll
+	// in an MSC-built IDE), the components are dynamic-bundled instead.
+	// The block triggers when the toolchain is used in the build (clang)
+	// OR when some collected edge references a component the file defines
+	// (fragment-declared dependencies, e.g. ide/clang's WIN32.sbom.json).
+	// NOT an else-if on the MSVC branch above: libclang.dll ships from the
+	// installed llvm-mingw even in MSC-built IDEs, so this block must run
+	// for every win_target build.
+	if(win_target) {
 		Value upstream = ParseJSON(LoadFile(
 			GetExeDirFile("bin/clang/sbom/upstream-components.json")));
-		if(upstream.Is<ValueArray>())
+		bool emitted_edge = false;
+		if(upstream.Is<ValueArray>()) {
+			Index<String> file_refs;
+			for(Value entry : upstream)
+				file_refs.FindAdd(entry["bom-ref"]);
+			for(SBOMComponent& c : cs)
+				for(const String& dep : c.depends)
+					if(file_refs.Find(dep) >= 0)
+						emitted_edge = true;
+		}
+		if(upstream.Is<ValueArray>() && (clang || emitted_edge))
 			for(Value entry : upstream) {
 				String nm = entry["name"];
-				ReadCDXComponent(entry, 0);        // metadata + main-app edge
+				int tier = clang ? T_STATIC_THIRD_PARTY : T_DYNAMIC_BUNDLED;
+				bool fresh;
+				CompIdxExt(nm, fresh);         // no ReadCDXComponent: no main-app edge here
+				if(fresh) {
+					SBOMComponent& m = cs.Add();
+					m.bom_ref = entry["bom-ref"];
+					if(!m.bom_ref.GetCount())
+						m.bom_ref = nm;
+					m.name    = nm;
+					m.version = entry["version"];
+					String ty = entry["type"];
+					if(ty.GetCount())
+						m.type = ty;
+					CDXLicenses(entry, m);
+					CDXExtRefs(entry, m);
+					m.purl = entry["purl"];
+					m.external = tier;
+					cdx_ref_idx.Add(m.bom_ref, cs.GetCount() - 1);
+				}
 				int ci = ci_ext.Get(nm, -1);
 				if(ci < 0)
 					continue;
-				cs[ci].external = T_STATIC_THIRD_PARTY;
 				// CDXExtRefs folds the first of vcs/distribution into
 				// originUrl (here: the vcs URL) and drops the other.
 				// Restore the distinction the way the fragment declares
@@ -2010,6 +2072,8 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 					else if(ty == "distribution")
 						cs[ci].originUrl = url;
 				}
+				if(clang && own_ci[0] >= 0)
+					AddDependency(cs[own_ci[0]], cs[ci].bom_ref);
 				// The CRT calls ucrtbase.dll and libunwind unwinds through
 				// ntdll (RtlUnwind); both resolve inside the OS node.
 				AddDependency(cs[ci], "com.microsoft.windows");
