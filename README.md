@@ -149,7 +149,7 @@ On Windows, run `install.ps1` to install the required toolchain and dependencies
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Alternatively, double-click install.bat to start the installation.
+Alternatively, double-click install.bat to start the installation. Use `install.ps1 -Quiet` or run `install.bat /q` for quiet execution.
 
 #### Summary
 

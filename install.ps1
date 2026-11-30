@@ -43,14 +43,16 @@ switch ($arch) {
 $env:VCPKG_DEFAULT_TRIPLET = $triplet
 $env:VCPKG_DEFAULT_HOST_TRIPLET = $triplet
 
-Write-Host "============================================================"
-Write-Host "  U++ installer"
-Write-Host "  Root: $root"
-Write-Host "============================================================"
-Write-Host "Detected architecture : $arch"
-Write-Host "llvm-mingw variant    : ucrt-$llvmArch"
-Write-Host "vcpkg triplet         : $triplet"
-Write-Host "U++ build method      : $buildMethod"
+if (-not $Quiet) {
+    Write-Host "============================================================"
+    Write-Host "  U++ installer"
+    Write-Host "  Root: $root"
+    Write-Host "============================================================"
+    Write-Host "Detected architecture : $arch"
+    Write-Host "llvm-mingw variant    : ucrt-$llvmArch"
+    Write-Host "vcpkg triplet         : $triplet"
+    Write-Host "U++ build method      : $buildMethod"
+}
 
 function Test-Step([string] $Name) {
     Test-Path (Join-Path $state "done-$Name")
@@ -166,9 +168,12 @@ if (-not (Test-Step "pkgs")) {
     $env:PATH = "$(Join-Path $clang 'bin');$(Join-Path $mingit 'cmd');$env:PATH"
     Push-Location $vcpkg
     try {
-        & $vcpkgExe install bzip2 libjpeg-turbo liblzma libpng lz4 openssl pcre2 xxhash zlib zstd --triplet $triplet
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not install vcpkg packages."
+        $vcpkgLog = Join-Path $state "vcpkg-install.log"
+        & $vcpkgExe install bzip2 libjpeg-turbo liblzma libpng lz4 openssl pcre2 xxhash zlib zstd --triplet $triplet *> $vcpkgLog
+        $vcpkgExitCode = $LASTEXITCODE
+        if ($vcpkgExitCode -ne 0) {
+            Get-Content -Path $vcpkgLog -Tail 50 | Write-Host
+            throw "Could not install vcpkg packages (exit code $vcpkgExitCode). See $vcpkgLog."
         }
     } finally {
         Pop-Location
@@ -289,11 +294,13 @@ if (-not (Test-Step "theide")) {
     Complete-Step "theide"
 }
 
-Write-Host "============================================================"
-Write-Host "  Installation finished successfully!"
-Write-Host "  umk.exe    : $(Join-Path $root 'umk.exe')"
-Write-Host "  theide.exe : $(Join-Path $root 'theide.exe')"
-Write-Host "  Toolchain  : $clang"
-Write-Host "  Git        : $mingit"
-Write-Host "  vcpkg      : $vcpkg (triplet $triplet)"
-Write-Host "============================================================"
+if (-not $Quiet) {
+    Write-Host "============================================================"
+    Write-Host "  Installation finished successfully!"
+    Write-Host "  umk.exe    : $(Join-Path $root 'umk.exe')"
+    Write-Host "  theide.exe : $(Join-Path $root 'theide.exe')"
+    Write-Host "  Toolchain  : $clang"
+    Write-Host "  Git        : $mingit"
+    Write-Host "  vcpkg      : $vcpkg (triplet $triplet)"
+    Write-Host "============================================================"
+}
