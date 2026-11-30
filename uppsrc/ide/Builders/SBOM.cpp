@@ -200,7 +200,7 @@ protected:
 	// ------------------------------------------------------------------------
 
 	// Toolchain runtime versions are no longer probed at runtime: the
-	// llvm-mingw components come from bin/clang/sbom/upstream-components.json.
+	// llvm-mingw components come from bin/clang/sbom/sbom.cdx.json.
 	// (MSVC CRT/SDK probing below is retained for the MSVC branch.)
 	String MsvcCrtVersion();
 	String WindowsSdkVersion();
@@ -1542,7 +1542,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 	// document: to workspace packages (their bom_ref == package name,
 	// already registered in ci_ext) or to components that appear later —
 	// e.g. the toolchain block defines upstream identities from
-	// bin/clang/sbom/upstream-components.json at graph close. Unresolved
+	// bin/clang/sbom/sbom.cdx.json at graph close. Unresolved
 	// refs travel as raw strings; emission drops edges whose target never
 	// materialized (alive-set filter), so the graph stays closed.
 	auto ReadCDXDocument = [&](Value doc, int pi) {
@@ -2006,43 +2006,74 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 	// llvm-mingw is two independently versioned, independently CVE-tracked
 	// halves: LLVM/clang (compiler, compiler-rt, libc++, libunwind) and the
 	// mingw-w64 runtime (CRT). Collapsing them loses real signal, so both are
-	// emitted. Their metadata is maintained by the toolchain itself in
-	// bin/clang/sbom/upstream-components.json (regenerated on every
-	// toolchain update) and is read fresh at every SBOM generation; when
-	// the file is absent or unreadable, the components are simply not
-	// emitted - the official toolchain ships the file. Deployment mode is
-	// decided here, not by the file: statically linked when the CLANG
-	// build method itself linked these runtimes into the binary; when the
-	// toolchain contributed only bundled runtime DLLs (e.g. libclang.dll
-	// in an MSC-built IDE), the components are dynamic-bundled instead.
-	// The block triggers when the toolchain is used in the build (clang)
-	// OR when some collected edge references a component the file defines
-	// (fragment-declared dependencies, e.g. ide/clang's WIN32.sbom.json).
-	// NOT an else-if on the MSVC branch above: libclang.dll ships from the
-	// installed llvm-mingw even in MSC-built IDEs, so this block must run
-	// for every win_target build.
+	// emitted. The authoritative metadata is the distribution SBOM the
+	// toolchain ships itself, bin/clang/sbom/sbom.cdx.json (a complete
+	// CycloneDX 1.7 document, regenerated on every toolchain update), read
+	// fresh at every SBOM generation. Only the components this build
+	// actually consumes are selected (CORE_REFS below); the auxiliary
+	// tools recorded in the same document (lldb-mi, GNU make, python, ...)
+	// are ignored. When the file is absent or unreadable, the components
+	// are simply not emitted - the official toolchain ships the file.
+	// Deployment mode is decided here, not by the file: statically linked
+	// when the CLANG build method itself linked these runtimes into the
+	// binary; when the toolchain contributed only bundled runtime DLLs
+	// (e.g. libclang.dll in an MSC-built IDE), the components are
+	// dynamic-bundled instead. The block triggers when the toolchain is
+	// used in the build (clang) OR when some already-collected edge
+	// targets a core ref (fragment-declared dependencies, e.g. ide/clang's
+	// WIN32.sbom.json; the clang-covered edges themselves are added below,
+	// after this check). NOT an else-if on the MSVC branch above:
+	// libclang.dll ships from the installed llvm-mingw even in MSC-built
+	// IDEs, so this block must run for every win_target build.
 	if(win_target) {
-		Value upstream = ParseJSON(LoadFile(
-			GetExeDirFile("bin/clang/sbom/upstream-components.json")));
-		bool emitted_edge = false;
-		if(upstream.Is<ValueArray>()) {
-			Index<String> file_refs;
-			for(Value entry : upstream)
-				file_refs.FindAdd(entry["bom-ref"]);
+		// The core refs are the contract with the toolchain SBOM (and the
+		// same ones ide/clang's WIN32.sbom.json declares as relationships).
+		static const char *CORE_REFS[] = {
+			"org.llvm.llvm-project",
+			"org.mingw.w64",
+		};
+
+#ifdef PLATFORM_WIN32
+		// Native Windows: the toolchain is bundled with theIDE and the
+		// SBOM travels inside its bin/clang/ subtree.
+		String sbom_path = GetExeDirFile("bin/clang/sbom/sbom.cdx.json");
+#else
+		// POSIX cross-compilation: llvm-mingw installs to /opt/llvm-mingw
+		// (the layout Install.cpp configures methods against), with the
+		// SBOM at the toolchain prefix root.
+		String sbom_path = "/opt/llvm-mingw/sbom/sbom.cdx.json";
+#endif
+		Value sbom = ParseJSON(LoadFile(sbom_path));
+		bool have_sbom = sbom["components"].Is<ValueArray>();
+
+		bool trigger = clang;
+		if(!trigger && have_sbom)
 			for(SBOMComponent& c : cs)
 				for(const String& dep : c.depends)
-					if(file_refs.Find(dep) >= 0)
-						emitted_edge = true;
-		}
-		if(upstream.Is<ValueArray>() && (clang || emitted_edge))
-			for(Value entry : upstream) {
+					for(const char *ref : CORE_REFS)
+						if(dep == ref) {
+							trigger = true;
+							break;
+						}
+
+		if(have_sbom && trigger) {
+			int tier = clang ? T_STATIC_THIRD_PARTY : T_DYNAMIC_BUNDLED;
+			for(Value entry : sbom["components"]) {
+				String br = entry["bom-ref"];
+				bool core = false;
+				for(const char *ref : CORE_REFS)
+					if(br == ref) {
+						core = true;
+						break;
+					}
+				if(!core)
+					continue;       // distribution auxiliaries: not consumed here
 				String nm = entry["name"];
-				int tier = clang ? T_STATIC_THIRD_PARTY : T_DYNAMIC_BUNDLED;
 				bool fresh;
-				CompIdxExt(nm, fresh);         // no ReadCDXComponent: no main-app edge here
+				CompIdxExt(nm, fresh);      // no ReadCDXComponent: no main-app edge here
 				if(fresh) {
 					SBOMComponent& m = cs.Add();
-					m.bom_ref = entry["bom-ref"];
+					m.bom_ref = br;
 					if(!m.bom_ref.GetCount())
 						m.bom_ref = nm;
 					m.name    = nm;
@@ -2061,7 +2092,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 					continue;
 				// CDXExtRefs folds the first of vcs/distribution into
 				// originUrl (here: the vcs URL) and drops the other.
-				// Restore the distinction the way the fragment declares
+				// Restore the distinction the way the SBOM declares
 				// it: vcs -> the component's upstream source repo,
 				// distribution -> the llvm-mingw aggregate (the
 				// obtainable artifact), website -> homepage.
@@ -2078,6 +2109,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 				// ntdll (RtlUnwind); both resolve inside the OS node.
 				AddDependency(cs[ci], "com.microsoft.windows");
 			}
+		}
 	}
 
 	// Platform component — emitted last, after the CRT/toolchain block.
