@@ -40,6 +40,9 @@ switch ($arch) {
     }
 }
 
+$env:VCPKG_DEFAULT_TRIPLET = $triplet
+$env:VCPKG_DEFAULT_HOST_TRIPLET = $triplet
+
 Write-Host "============================================================"
 Write-Host "  U++ installer"
 Write-Host "  Root: $root"
