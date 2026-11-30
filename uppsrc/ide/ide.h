@@ -1381,12 +1381,13 @@ public:
 	String   AIResult();
 	void     AILink(const String& link);
 	void     AIPrompt2(const String& prompt);
-	void     AIAppendOutput(const String& qtf);
+	void     AIAppendOutput(const String& qtf, bool verbs = true);
 	void     AIPane();
 	void     AIChat();
 	String   GetAIFileMap();
 	String   GetAISummaries();
 	void     AISummary();
+	void     SerializeAIChat(Stream& s);
 
 	String   ai_prev;
 	VectorMap<String, String> ai_file; // the last version uploaded to LLM by GET

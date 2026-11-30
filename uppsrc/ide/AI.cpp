@@ -139,6 +139,10 @@ static String general_instructions = R"(
 	6. Answer directly and cite the source.
 	Once you have enough evidence, answer the user's request without narrating the retrieval process. Always mark location as ⚡file:line - do not use spaces or `.
 	When reporting a bug or issue to fix, mark its location as 🛠file:line - do not use spaces or `. Use the exact mapped path and an inspected source line number. Do not count the timestamp as a source line or invent a citation.
+		
+	7. Add file path and optionally line range when generating code
+	If the task results in code generated, use common formatting with ```, but put 🖹file or 🖹file:line1-line2 before it.
+	If replacing existing code, never use diff format, always use the plain text with the line range you intend to replace.
 )";
 
 bool Ide::AI_DoMore()
@@ -173,7 +177,8 @@ bool Ide::AI_DoMore()
 							raw << l << "\n";
 						}
 						LDUMP(path);
-						ai_file.GetAdd(path) = raw;
+						ai_file.RemoveKey(path);
+						ai_file.Add(path, raw);
 					}
 					
 					String s = ~ai_prompt;
@@ -235,12 +240,13 @@ void Ide::AIPane()
 void Ide::AIChat()
 {
 	AIPane();
+	AIAppendOutput(Null); // display verbs
 	ai_prompt.SetFocus();
 }
 
 void Ide::AIPrompt()
 {
-	AIAppendOutput(String() << "&[g@B \1" << ~ai_prompt << "\1]&");
+	AIAppendOutput(String() << "&[g@B \1" << ~ai_prompt << "\1]&", false);
 	AIPrompt2(~ai_prompt);
 }
 
@@ -318,6 +324,28 @@ void Ide::AIPeriodic()
 
 String Ide::AIResult()
 {
+	DDUMP(ai_result);
+	for(;;) {
+		int q = ai_result.Find("🖹");
+		if(q >= 0) {
+			int e = ai_result.Find('\n', q);
+			if(e >= 0) {
+				int c1 = ai_result.Find("```", e);
+				if(c1 >= 0) {
+					int c2 = ai_result.FindAfter("```", c1 + 3);
+					if(c2 >= 0) {
+						String path = ai_result.Mid(q, e - q);
+						String code = ai_result.Mid(c1, c2 - c1);
+						DUMP(path);
+						DUMP(code);
+						ai_result.Remove(c1, c2 - c1);
+						continue;
+					}
+				}
+			}
+		}
+		break;
+	}
 	String qtf = MarkdownConverter().ToQtf(ai_result);
 	for(;;) {
 		String hdr = "⚡";
@@ -347,28 +375,54 @@ String Ide::AIResult()
 	return qtf;
 }
 
-void Ide::AIAppendOutput(const String& qtf)
+void Ide::AIAppendOutput(const String& qtf, bool verbs)
 {
+	static String marker = "[g:22f45c49b0aca767e9e620a6c0db9ab2: ";
+	int q = ai_qtf.Find(marker);
+	if(q >= 0)
+		ai_qtf.Trim(q);
 	ai_qtf << qtf;
+	if(verbs) {
+		ai_qtf << marker;
+		auto Verb = [&](const char *verb) {
+			ai_qtf << " [^#" << verb << "^ " << verb << "]";
+		};
+		Verb("Explain");
+		Verb("Review");
+		Verb("Document");
+		Verb("Explain file");
+		Verb("Review file");
+		Verb("Document file");
+	}
 	ai_output.SetQTF(ai_qtf);
 	ai_output.ScrollEnd();
 }
 
+void Ide::SerializeAIChat(Stream& s)
+{
+	int version = 0;
+	s % ai_prev % ai_file % ai_qtf;
+	if(s.IsLoading()) {
+		ai_output.SetQTF(ai_qtf);
+		ai_output.ScrollEnd();
+	}
+}
+
 void Ide::AILink(const String& link)
 {
+	if(*link == '#') {
+		ai_prompt <<= link.Mid(1);
+		AIPrompt();
+		return;
+	}
 	if(*link == '!') {
 		String path = link.Mid(1);
 		if(!GotoPosition(path))
 			return;
-		int q = path.Find(':');
-		if(q >= 0)
-			path.Trim(q);
-		LLOG("FIX " << path);
-		String raw = ai_file.Get(path, editor.Get());
-		if(IsNull(raw)) {
-			AIAppendOutput("[g Uknown file: \1" + path);
-			return;
-		}
+		ai_prompt <<= "Fix " + path;
+		AIPrompt();
+	}
+/*
 		AIThread r = AI(general_instructions,
 		                "Suggest the fix for issue " + path + ". Fix should be a continous range of lines. "
 		                "Show the range of lines you are replacing with line1:line2 range in the first line. "
@@ -418,5 +472,6 @@ void Ide::AILink(const String& link)
 		AIAppendOutput("[g@R Unexpected reply:&][g \1" + r.result + "\1]");
 		return;
 	}
+*/
 	GotoPosition(link);
 }
