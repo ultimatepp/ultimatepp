@@ -94,6 +94,9 @@ if /i "%ARCH%"=="x86" (
     set "BM=CLANG"
 )
 
+set "VCPKG_DEFAULT_TRIPLET=%TRIPLET%"
+set "VCPKG_DEFAULT_HOST_TRIPLET=%TRIPLET%"
+
 if not defined LLVM_ARCH (
     echo ERROR: Unsupported architecture "%ARCH%".
     %PAUSECMD%
