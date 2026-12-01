@@ -143,6 +143,7 @@ static String general_instructions = R"(
 	7. Add file path and optionally line range when generating code
 	If the task results in code generated, use common formatting with ```, but put 🖹file or 🖹file:line1-line2 before it.
 	If replacing existing code, never use diff format, always use the plain text with the line range you intend to replace.
+	Use tabs instead of spaces for indentation.
 )";
 
 bool Ide::AI_DoMore()
@@ -324,7 +325,6 @@ void Ide::AIPeriodic()
 
 String Ide::AIResult()
 {
-	DDUMP(ai_result);
 	for(;;) {
 		int q = ai_result.Find("🖹");
 		if(q >= 0) {
@@ -334,12 +334,41 @@ String Ide::AIResult()
 				if(c1 >= 0) {
 					int c2 = ai_result.FindAfter("```", c1 + 3);
 					if(c2 >= 0) {
-						String path = ai_result.Mid(q, e - q);
-						String code = ai_result.Mid(c1, c2 - c1);
-						DUMP(path);
-						DUMP(code);
-						ai_result.Remove(c1, c2 - c1);
-						continue;
+						String pathpos = ai_result.Mid(q, e - q);
+						String path = pathpos;
+						int q = path.Find(':');
+						if(q >= 0) {
+							try {
+								CParser p(pathpos + q + 1);
+								int line1 = p.ReadInt() - 1;
+								p.Char('-');
+								int line2 = p.IsInt() ? p.ReadInt() - 1 : line1;
+								path.Trim(q);
+								Vector<String> code = Split(ai_result.Mid(c1, c2 - c1), '\n', false);
+								Vector<String> original;
+								q = ai_file.Find(path);
+								if(q < 0)
+									for(String n : GetUppDirs()) {
+										FileIn in(n + "/" + path);
+										if(in)
+											while(!in.IsEof())
+												original << in.GetLine();
+										break;
+									}
+								else
+									original = Split(ai_file[q], '\n', false);
+								if(line1 <= line2 && line1 >= 0 && line1 < original.GetCount() && line2 < original.GetCount()) {
+									original.Remove(line1, line2 - line1 + 1);
+									original.Insert(line1, code);
+									//DLOG("--------------");
+									//LOG(Join(original, "\n"));
+									//DLOG("--------------");
+									ai_result.Remove(c1, c2 - c1);
+									continue;
+								}
+							}
+							catch(CParser::Error) {}
+						}
 					}
 				}
 			}
