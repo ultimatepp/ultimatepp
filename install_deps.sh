@@ -40,7 +40,7 @@ DNF_OPT=""
 YUM_OPT=""
 URPMI_OPT=""
 ZYPPER_OPT=""
-PACMAN_OPT="-Sy"
+PACMAN_OPT="-Syu"
 PKG_OPT=""
 
 if [ "$NON_INTERACTIVE" = "true" ]; then
@@ -49,7 +49,7 @@ if [ "$NON_INTERACTIVE" = "true" ]; then
   YUM_OPT="-y"
   URPMI_OPT="--auto"
   ZYPPER_OPT="--non-interactive"
-  PACMAN_OPT="-Sy --noconfirm"
+  PACMAN_OPT="-Syu --noconfirm"
   PKG_OPT="-y"
 fi
 
@@ -141,7 +141,6 @@ elif command -v pacman >/dev/null; then
     libxft \
     libxinerama \
     libxrender \
-    libzstd \
     lz4 \
     make \
     openssl \

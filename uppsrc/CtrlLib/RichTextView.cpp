@@ -362,6 +362,13 @@ void  RichTextView::Pick(RichText&& rt)
 	highlight = -1;
 }
 
+RichText RichTextView::PickText()
+{
+	RichText txt = pick(text);
+	Clear();
+	return txt;
+}
+
 void  RichTextView::Pick(RichText&& txt, Zoom z) {
 	if(z.m != z.d)
 		const_cast<RichText&>(txt).ApplyZoom(z);

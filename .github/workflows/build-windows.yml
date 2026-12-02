@@ -1,0 +1,51 @@
+name: Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+  pull_request:
+    branches:
+      - master
+      - stable
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows Server 2025 (x64)
+            runner: windows-2025
+          - name: Windows 11 (arm64)
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run installer
+        run: .\install.ps1 -Quiet
+      - name: Verify build outputs
+        run: |
+          if (-not (Test-Path .\umk.exe)) { Write-Error "umk.exe missing"; exit 1 }
+          if (-not (Test-Path .\theide.exe)) { Write-Error "theide.exe missing"; exit 1 }

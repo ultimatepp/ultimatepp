@@ -271,7 +271,7 @@ Vector<int> CoGetStableSortOrder(const Range& r, const Less& less)
 template <class Range>
 Vector<int> CoGetStableSortOrder(const Range& r)
 {
-	return CoGetSortOrder(r, std::less<ValueTypeOf<Range>>());
+	return CoGetStableSortOrder(r, std::less<ValueTypeOf<Range>>());
 }
 
 template <class Map, class Less>
