@@ -3,13 +3,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $root = $PSScriptRoot
-$state = Join-Path $root "bin\.install"
+Set-Location $root
+$state = Join-Path $root ".install"
 $clang = Join-Path $root "bin\clang"
 $mingit = Join-Path $root "bin\mingit"
-$vcpkg = Join-Path $root "bin\vcpkg"
-$vcpkgExe = Join-Path $vcpkg "vcpkg.exe"
+$vcpkg = Join-Path $root "vcpkg"
 
 New-Item -ItemType Directory -Force -Path $state | Out-Null
 
@@ -41,14 +42,19 @@ switch ($arch) {
     }
 }
 
-Write-Host "============================================================"
-Write-Host "  U++ installer"
-Write-Host "  Root: $root"
-Write-Host "============================================================"
-Write-Host "Detected architecture : $arch"
-Write-Host "llvm-mingw variant    : ucrt-$llvmArch"
-Write-Host "vcpkg triplet         : $triplet"
-Write-Host "U++ build method      : $buildMethod"
+$env:VCPKG_DEFAULT_TRIPLET = $triplet
+$env:VCPKG_DEFAULT_HOST_TRIPLET = $triplet
+
+if (-not $Quiet) {
+    Write-Host "============================================================"
+    Write-Host "  U++ installer"
+    Write-Host "  Root: $root"
+    Write-Host "============================================================"
+    Write-Host "Detected architecture : $arch"
+    Write-Host "llvm-mingw variant    : ucrt-$llvmArch"
+    Write-Host "vcpkg triplet         : $triplet"
+    Write-Host "U++ build method      : $buildMethod"
+}
 
 function Test-Step([string] $Name) {
     Test-Path (Join-Path $state "done-$Name")
@@ -56,13 +62,6 @@ function Test-Step([string] $Name) {
 
 function Complete-Step([string] $Name) {
     Set-Content -Path (Join-Path $state "done-$Name") -Value "done"
-}
-
-function Invoke-Checked([scriptblock] $Command) {
-    & $Command
-    if ($LASTEXITCODE -ne 0) {
-        throw "Command failed with exit code $LASTEXITCODE."
-    }
 }
 
 # MinGit
@@ -131,10 +130,11 @@ if (-not (Test-Step "clang")) {
 }
 
 $gitExe = Join-Path $mingit "cmd\git.exe"
+$vcpkgExe = Join-Path $vcpkg "vcpkg.exe"
 
 # vcpkg
-if (-not (Test-Step "vcpkg") -or -not (Test-Path $vcpkgExe)) {
-    if (-not (Test-Path (Join-Path $vcpkg "bootstrap-vcpkg.bat"))) {
+if (-not (Test-Step "vcpkg")) {
+    if (-not (Test-Path $vcpkgExe)) {
         if (Test-Path $vcpkg) {
             Remove-Item -Recurse -Force $vcpkg
         }
@@ -142,8 +142,6 @@ if (-not (Test-Step "vcpkg") -or -not (Test-Path $vcpkgExe)) {
         if ($LASTEXITCODE -ne 0) {
             throw "Could not clone vcpkg."
         }
-    }
-    if (-not (Test-Path $vcpkgExe)) {
         Push-Location $vcpkg
         try {
             & .\bootstrap-vcpkg.bat -disableMetrics
@@ -165,9 +163,12 @@ if (-not (Test-Step "pkgs")) {
     $env:PATH = "$(Join-Path $clang 'bin');$(Join-Path $mingit 'cmd');$env:PATH"
     Push-Location $vcpkg
     try {
-        & $vcpkgExe install bzip2 libjpeg-turbo liblzma libpng lz4 openssl pcre2 xxhash zlib zstd --triplet $triplet
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not install vcpkg packages."
+        $vcpkgLog = Join-Path $state "vcpkg-install.log"
+        & $vcpkgExe install bzip2 libjpeg-turbo liblzma libpng lz4 openssl pcre2 xxhash zlib zstd --triplet $triplet *> $vcpkgLog
+        $vcpkgExitCode = $LASTEXITCODE
+        if ($vcpkgExitCode -ne 0) {
+            Get-Content -Path $vcpkgLog -Tail 50 | Write-Host
+            throw "Could not install vcpkg packages (exit code $vcpkgExitCode). See $vcpkgLog."
         }
     } finally {
         Pop-Location
@@ -199,7 +200,7 @@ if (-not (Test-Step "umk")) {
         }
     }
 
-    $args = @(
+    $clangArgs = @(
         "-O2", "-std=c++17", "-DflagMAIN", "-DflagWIN32",
         "-Iuppsrc", "-I.", "-I$includeDir",
         "mkumk_blitz.cpp",
@@ -220,7 +221,8 @@ if (-not (Test-Step "umk")) {
         "-lgdi32", "-luser32", "-lusp10", "-lole32", "-loleaut32", "-luuid",
         "-lws2_32", "-ladvapi32", "-lmpr", "-lwinmm"
     )
-    & $cxx @args
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $root "umk.exe")
+    & $cxx @clangArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $root "umk.exe"))) {
         throw "Building umk failed."
     }
@@ -257,14 +259,14 @@ if (-not (Test-Step "theide")) {
         'ALLOW_PRECOMPILED_HEADERS = "1";'
         'DISABLE_BLITZ = "0";'
         'PATH = "${METHOD_DIR}/bin/clang/bin;${METHOD_DIR}/bin/clang/' + $clangTriple + '/bin";'
-        'INCLUDE = "${METHOD_DIR}/bin/vcpkg/installed/' + $triplet + '/include";'
-        'LIB = "${METHOD_DIR}/bin/vcpkg/installed/' + $triplet + '/lib";'
+        'INCLUDE = "${METHOD_DIR}/vcpkg/installed/' + $triplet + '/include";'
+        'LIB = "${METHOD_DIR}/vcpkg/installed/' + $triplet + '/lib";'
         'LINKMODE_LOCK = "0";'
     ) | Set-Content -Path $bmFile
 
     $env:PATH = "$(Join-Path $clang 'bin');$(Join-Path $mingit 'cmd');$env:PATH"
     $log = Join-Path $state "theide-build.log"
-    & (Join-Path $root "umk.exe") "./uppsrc" "ide" "_TEMP_" "-br" "./theide" *> $log
+    & (Join-Path $root "umk.exe") "./uppsrc" "ide" "_TEMP_" "-brH" "./theide" *> $log
     $umkExitCode = $LASTEXITCODE
     Remove-Item -Force -ErrorAction SilentlyContinue $bmFile
     if ($umkExitCode -ne 0) {
@@ -287,11 +289,13 @@ if (-not (Test-Step "theide")) {
     Complete-Step "theide"
 }
 
-Write-Host "============================================================"
-Write-Host "  Installation finished successfully!"
-Write-Host "  umk.exe    : $(Join-Path $root 'umk.exe')"
-Write-Host "  theide.exe : $(Join-Path $root 'theide.exe')"
-Write-Host "  Toolchain  : $clang"
-Write-Host "  Git        : $mingit"
-Write-Host "  vcpkg      : $vcpkgExe (triplet $triplet)"
-Write-Host "============================================================"
+if (-not $Quiet) {
+    Write-Host "============================================================"
+    Write-Host "  Installation finished successfully!"
+    Write-Host "  umk.exe    : $(Join-Path $root 'umk.exe')"
+    Write-Host "  theide.exe : $(Join-Path $root 'theide.exe')"
+    Write-Host "  Toolchain  : $clang"
+    Write-Host "  Git        : $mingit"
+    Write-Host "  vcpkg      : $vcpkg (triplet $triplet)"
+    Write-Host "============================================================"
+}
