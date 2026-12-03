@@ -136,6 +136,7 @@ private:
 	void   ReadCDXComponent(Value p, int pi);
 	void   ReadCDXDocument(Value doc, int pi);
 	bool   GatherOwnPackages();
+	bool   ResolveDeclarations();
 
 	// Per-invocation driver state
 	Array<SBOMComponent>      cs;
@@ -1623,37 +1624,14 @@ bool SBOMContext::GatherOwnPackages()
 	return true;
 }
 
-// MAIN ORCHESTRATION: CreateSBOMComponents
-
-Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
+// Stage 3 — resolve collected decls: owner lookup, tier assignment,
+// component creation + metadata fill, edges from the declaring package.
+// Returns false on cancel.
+bool SBOMContext::ResolveDeclarations()
 {
-	cs.Clear();
-	cdx_ref_idx.Clear();
-
-	progress_gate = &progress;
-	own_ci.SetCount(wspc.GetCount(), -1);
-	all_host = AllHostPackagesList();
-	
-	// Stage 2: per-package gather
-	if(!GatherOwnPackages()) {
-		cs.Clear();
-		return pick(cs);
-	}
-
-	progress_total = progress_done + decls.GetCount();
-
-#ifdef PLATFORM_POSIX
-	if(!win_target && (IsRPM() || IsPACMAN())) {
-		(void)FileOwnerDB();  // Force-populate RPM/PACMAN ownership map before step 3 uses it
-	}
-#endif
-
-	// Step 3 — resolution + tier assignment
 	for(const Decl& d : decls) {
-		if(Tick()) {
-			cs.Clear();
-			return pick(cs);
-		}
+		if(Tick())
+			return false;
 		int tier;
 		String nm = d.name;
 		
@@ -1718,6 +1696,39 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 		}
 		if(own_ci[d.pk] >= 0)
 			AddDependency(cs[own_ci[d.pk]], RefOf(nm));
+	}
+	return true;
+}
+
+// MAIN ORCHESTRATION: CreateSBOMComponents
+
+Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
+{
+	cs.Clear();
+	cdx_ref_idx.Clear();
+
+	progress_gate = &progress;
+	own_ci.SetCount(wspc.GetCount(), -1);
+	all_host = AllHostPackagesList();
+	
+	// Stage 2: per-package gather
+	if(!GatherOwnPackages()) {
+		cs.Clear();
+		return pick(cs);
+	}
+
+	progress_total = progress_done + decls.GetCount();
+
+#ifdef PLATFORM_POSIX
+	if(!win_target && (IsRPM() || IsPACMAN())) {
+		(void)FileOwnerDB();  // Force-populate RPM/PACMAN ownership map before step 3 uses it
+	}
+#endif
+
+	// Stage 3: decl resolution + tier assignment
+	if(!ResolveDeclarations()) {
+		cs.Clear();
+		return pick(cs);
 	}
 
 	// Windows vcpkg transitive expansion

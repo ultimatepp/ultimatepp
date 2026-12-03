@@ -101,8 +101,8 @@ llvm-mingw components come from the toolchain's own SBOM
 `CreateSBOMComponents()` is the driver. Conceptually it is a pipeline of
 stages over shared state (`cs`, `ci_ext`, `decls`, `own_ci`, memos). The
 refactor extracts the stages into private methods; as of this revision the
-graph plumbing and `GatherOwnPackages()` are extracted, the remaining
-stage names below are the target method names.
+graph plumbing, `GatherOwnPackages()` and `ResolveDeclarations()` are
+extracted, the remaining stage names below are the target method names.
 
 Shared graph plumbing used by every stage (member methods):
 
