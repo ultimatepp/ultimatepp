@@ -138,6 +138,7 @@ private:
 	bool   GatherOwnPackages();
 	bool   ResolveDeclarations();
 	bool   ExpandWinVcpkg();
+	bool   AddMsvcCrt();
 
 	// Per-invocation driver state
 	Array<SBOMComponent>      cs;
@@ -1799,6 +1800,61 @@ bool SBOMContext::ExpandWinVcpkg()
 	return true;
 }
 
+// Stage 5a — win_target && msvc only. /MT embeds CRT+UCRT (builder-resolved
+// crt_dyn bit, no flag re-parsing); /MD leaves them as OS-provided imports.
+// Returns true (never cancels; no Tick sites).
+bool SBOMContext::AddMsvcCrt()
+{
+	if(!(win_target && msvc))
+		return true;
+
+	bool crt_dyn = (link_mode == LINK_DYNAMIC) || md;
+	String crt_version = MsvcCrtVersion();
+	String sdk_ver     = WindowsSdkVersion();
+
+	static const char *VCRUNTIME_REF = "com.microsoft.vcruntime";
+	static const char *UCRT_REF      = "com.microsoft.ucrt";
+
+	bool fresh;
+	CompIdxExt(VCRUNTIME_REF, fresh);
+	if(fresh) {
+		SBOMComponent& r = cs.Add();
+		r.type     = "library";
+		r.bom_ref  = VCRUNTIME_REF;
+		r.name     = crt_dyn ? "Microsoft Visual C++ Redistributable (dynamic)"
+		                    : "Microsoft Visual C++ Runtime (statically linked)";
+		r.version  = crt_version;
+		r.external = crt_dyn ? T_DYNAMIC_PLATFORM : T_STATIC_THIRD_PARTY;
+	}
+	if(own_ci[0] >= 0)
+		AddDependency(cs[own_ci[0]], VCRUNTIME_REF);
+
+	// Static UCRT slice only when /MT embeds it; version = SDK snapshot.
+	if(!crt_dyn) {
+		CompIdxExt(UCRT_REF, fresh);
+		if(fresh) {
+			SBOMComponent& u = cs.Add();
+			u.type     = "library";
+			u.bom_ref  = UCRT_REF;
+			u.name     = "Universal CRT (statically linked)";
+			u.version  = sdk_ver;
+			u.external = T_STATIC_THIRD_PARTY;
+		}
+		if(own_ci[0] >= 0)
+			AddDependency(cs[own_ci[0]], UCRT_REF);
+	}
+	static const char *OS_REF_M = "com.microsoft.windows";
+	int rq = ci_ext.Get(VCRUNTIME_REF, -1);
+	if(rq >= 0)
+		AddDependency(cs[rq], OS_REF_M);
+	if(!crt_dyn) {
+		int uq = ci_ext.Get(UCRT_REF, -1);
+		if(uq >= 0)
+			AddDependency(cs[uq], OS_REF_M);
+	}
+	return true;
+}
+
 // MAIN ORCHESTRATION: CreateSBOMComponents
 
 Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
@@ -1836,54 +1892,11 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 		return pick(cs);
 	}
 
-	// MSVC CRT: /MT embeds CRT+UCRT (builder-resolved crt_dyn bit, no
-	// flag re-parsing); /MD leaves them as OS-provided imports.
-	if(win_target && msvc) {
-		bool crt_dyn = (link_mode == LINK_DYNAMIC) || md;
-		String crt_version = MsvcCrtVersion();
-		String sdk_ver     = WindowsSdkVersion();
-
-		static const char *VCRUNTIME_REF = "com.microsoft.vcruntime";
-		static const char *UCRT_REF      = "com.microsoft.ucrt";
-
-		bool fresh;
-		CompIdxExt(VCRUNTIME_REF, fresh);
-		if(fresh) {
-			SBOMComponent& r = cs.Add();
-			r.type     = "library";
-			r.bom_ref  = VCRUNTIME_REF;
-			r.name     = crt_dyn ? "Microsoft Visual C++ Redistributable (dynamic)"
-			                    : "Microsoft Visual C++ Runtime (statically linked)";
-			r.version  = crt_version;
-			r.external = crt_dyn ? T_DYNAMIC_PLATFORM : T_STATIC_THIRD_PARTY;
-		}
-		if(own_ci[0] >= 0)
-			AddDependency(cs[own_ci[0]], VCRUNTIME_REF);
-
-		// Static UCRT slice only when /MT embeds it; version = SDK snapshot.
-		if(!crt_dyn) {
-			CompIdxExt(UCRT_REF, fresh);
-			if(fresh) {
-				SBOMComponent& u = cs.Add();
-				u.type     = "library";
-				u.bom_ref  = UCRT_REF;
-				u.name     = "Universal CRT (statically linked)";
-				u.version  = sdk_ver;
-				u.external = T_STATIC_THIRD_PARTY;
-			}
-			if(own_ci[0] >= 0)
-				AddDependency(cs[own_ci[0]], UCRT_REF);
-		}
-		static const char *OS_REF_M = "com.microsoft.windows";
-		int rq = ci_ext.Get(VCRUNTIME_REF, -1);
-		if(rq >= 0)
-			AddDependency(cs[rq], OS_REF_M);
-		if(!crt_dyn) {
-			int uq = ci_ext.Get(UCRT_REF, -1);
-			if(uq >= 0)
-				AddDependency(cs[uq], OS_REF_M);
-		}
+	if(!AddMsvcCrt()) {
+		cs.Clear();
+		return pick(cs);
 	}
+
 	// llvm-mingw SBOM (Toolchain). Sibling of the MSVC block, deliberately
 	// NOT an else: libclang.dll ships from the installed llvm-mingw even in
 	// MSC-built IDEs. Metadata: bin/clang/sbom/sbom.cdx.json (native) or
