@@ -39,7 +39,8 @@ struct SBOMLicDb {
 // SBOMContext — per-invocation context; utilities and caches per family.
 // Stage pipeline, families and invariants: see SBOM.md.
 
-// ------------------------------------------------------------------------
+// CycloneDX fragment helpers (stateless)
+
 // CycloneDX properties[{name,value}] hint reader.
 static String CDXProp(Value c, const char *key)
 {
@@ -89,8 +90,6 @@ static void CDXExtRefs(Value c, SBOMComponent& m)
 	}
 }
 
-// CycloneDX fragment helpers (stateless)
-
 class SBOMContext {
 public:
 	SBOMContext(MakeBuild& mk_, const String& triplet_, const Workspace& wspc_,
@@ -136,6 +135,7 @@ private:
 	void   ReadComponent(Value p, int pi);
 	void   ReadCDXComponent(Value p, int pi);
 	void   ReadCDXDocument(Value doc, int pi);
+	bool   GatherOwnPackages();
 
 	// Per-invocation driver state
 	Array<SBOMComponent>      cs;
@@ -1477,24 +1477,16 @@ String SBOMContext::GetResolvedOwner(const String& base)
 	return owner;
 }
 
-// MAIN ORCHESTRATION: CreateSBOMComponents
-
-Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
+// Stage 2 — one SBOMComponent per workspace package: git identity,
+// uses edges, embedded sbom.json fragments, and decl/external-dependency
+// collection. Returns false on cancel.
+bool SBOMContext::GatherOwnPackages()
 {
-	cs.Clear();
-
-	progress_gate = &progress;
-	own_ci.SetCount(wspc.GetCount(), -1);
-	all_host = AllHostPackagesList();
-	
-	// Stage 2: per-package gather
 	progress_done = 0;
 	progress_total = wspc.GetCount();
 	for(int i = 0; i < wspc.GetCount(); i++) {
-		if(Tick()) {
-			cs.Clear();
-			return pick(cs);
-		}
+		if(Tick())
+			return false;
 		const Package& pk = wspc.GetPackage(i);
 		String n = wspc[i];
 		{
@@ -1559,7 +1551,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 			cfg = mk.PackageConfig(wspc, i, bm, mk.mainconfigparam, host, builder);
 		for(int ci = 0; ci < cfg.GetCount(); ci++)
 			keyset.FindAdd(cfg[ci]);
-	
+
 		for(String fn : pk.file) {
 			String file = SourcePath(n, fn);
 			String name = GetFileName(file);
@@ -1587,16 +1579,16 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 			GatherNames(pk.static_library, DECL_STATIC_LIBRARY);
 			GatherNames(pk.dynamic_library, DECL_DYNAMIC_LIBRARY);
 			GatherNames(pk.library, DECL_LIBRARY);
-	
+
 			for(String mod : Split(Gather(pk.pkg_config, cfg.GetKeys()), ' '))
 				for(String s : Split(builder.EvalCmdX("pkg-config --libs " + mod), CharFilterWhitespace))
 					if(s.TrimStart("-l") && s.GetCount())
 						decls.Add(Decl(DECL_LIBRARY, s, i));
 		}
-	
+
 		Vector<String> eff_keys = keyset.PickKeys();
 		for(auto s : RequiredExternalDependenciesInfo(pk, eff_keys)) {
-	
+
 			String nm = s.name;
 			int q = nm.Find('|');
 			if(q >= 0) {
@@ -1627,6 +1619,25 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 			if(s.license.GetCount())
 				override_licenses.GetAdd(nm) = s.license;
 		}
+	}
+	return true;
+}
+
+// MAIN ORCHESTRATION: CreateSBOMComponents
+
+Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
+{
+	cs.Clear();
+	cdx_ref_idx.Clear();
+
+	progress_gate = &progress;
+	own_ci.SetCount(wspc.GetCount(), -1);
+	all_host = AllHostPackagesList();
+	
+	// Stage 2: per-package gather
+	if(!GatherOwnPackages()) {
+		cs.Clear();
+		return pick(cs);
 	}
 
 	progress_total = progress_done + decls.GetCount();

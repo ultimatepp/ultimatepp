@@ -100,11 +100,11 @@ llvm-mingw components come from the toolchain's own SBOM
 
 `CreateSBOMComponents()` is the driver. Conceptually it is a pipeline of
 stages over shared state (`cs`, `ci_ext`, `decls`, `own_ci`, memos). The
-planned refactor extracts each stage below into a private method; the names
-here are the target method names.
+refactor extracts the stages into private methods; as of this revision the
+graph plumbing and `GatherOwnPackages()` are extracted, the remaining
+stage names below are the target method names.
 
-Shared graph plumbing used by every stage (currently lambdas in the
-driver; extraction candidates, but keep them as one cohesive unit):
+Shared graph plumbing used by every stage (member methods):
 
 - `AddDependency(m, ref)` — directed-edge recorder. Drops self-edges;
   deduplicates via `deps_done` keyed `"from\vto"`.
@@ -126,6 +126,12 @@ driver; extraction candidates, but keep them as one cohesive unit):
 `all_host = AllHostPackagesList()`, wire `progress_gate`.
 
 ### Stage 2 — GatherOwnPackages()
+
+`bool GatherOwnPackages()` — one pass over all wspc packages. Returns
+`false` on cancel; the driver turns that into a cleared, empty result.
+Also collects `decls[]` and `override_licenses` (decl collection shares
+the single per-package `PackageConfig` call, so it lives here rather than
+in its own stage).
 
 Per wspc package `i`:
 
@@ -166,7 +172,8 @@ Per wspc package `i`:
 ### Stage 3 — ResolveDeclarations()
 
 Posix force-populates the file-owner DB first when the package manager is
-RPM/PACMAN (it is used heavily below).
+RPM/PACMAN (it is used heavily below). (Decl *collection* happened in
+stage 2; this stage resolves and tiers the collected `decls[]`.)
 
 Owner resolution is memoized in `file_owner_memo` (`GetResolvedOwner`):
 `FindSoPath` → realpath (batched in `candidate_files`/
