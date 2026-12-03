@@ -139,6 +139,8 @@ private:
 	bool   ResolveDeclarations();
 	bool   ExpandWinVcpkg();
 	bool   AddMsvcCrt();
+	bool   AddLlvmMingwToolchain();
+	bool   AddWindowsPlatformNode();
 
 	// Per-invocation driver state
 	Array<SBOMComponent>      cs;
@@ -1855,6 +1857,116 @@ bool SBOMContext::AddMsvcCrt()
 	return true;
 }
 
+// llvm-mingw SBOM (Toolchain). Sibling of the MSVC block, deliberately
+// NOT an else: libclang.dll ships from the installed llvm-mingw even in
+// MSC-built IDEs. Metadata: bin/clang/sbom/sbom.cdx.json (native) or
+// /opt/llvm-mingw/sbom/sbom.cdx.json (cross). Two core refs only
+// (LLVM and mingw-w64 halves are independently versioned/CVE-tracked),
+// auxiliaries ignored; absent file => no components. Tier decided here:
+// static-third-party when the CLANG method linked these runtimes in,
+// dynamic-bundled for DLL contributions (e.g. libclang.dll in MSC).
+bool SBOMContext::AddLlvmMingwToolchain()
+{
+	if(!win_target)
+		return true;
+
+	// The core refs are also what ide/clang's WIN32.sbom.json declares.
+	static const char *CORE_REFS[] = {
+		"org.llvm.llvm-project",
+		"org.mingw.w64",
+	};
+
+#ifdef PLATFORM_WIN32
+	String sbom_path = GetExeDirFile("bin/clang/sbom/sbom.cdx.json");
+#else
+	String sbom_path = "/opt/llvm-mingw/sbom/sbom.cdx.json";
+#endif
+	Value sbom = ParseJSON(LoadFile(sbom_path));
+	bool have_sbom = sbom["components"].Is<ValueArray>();
+
+	bool trigger = clang;
+	if(!trigger && have_sbom)
+		for(SBOMComponent& c : cs)
+			for(const String& dep : c.depends)
+				for(const char *ref : CORE_REFS)
+					if(dep == ref) {
+						trigger = true;
+						break;
+					}
+
+	if(have_sbom && trigger) {
+		int tier = clang ? T_STATIC_THIRD_PARTY : T_DYNAMIC_BUNDLED;
+		for(Value entry : sbom["components"]) {
+			String br = entry["bom-ref"];
+			bool core = false;
+			for(const char *ref : CORE_REFS)
+				if(br == ref) {
+					core = true;
+					break;
+				}
+			if(!core)
+				continue;       // distribution auxiliaries: not consumed here
+			String nm = entry["name"];
+			bool fresh;
+			CompIdxExt(nm, fresh);      // no ReadCDXComponent: no main-app edge here
+			if(fresh) {
+				SBOMComponent& m = cs.Add();
+				m.bom_ref = br;
+				if(!m.bom_ref.GetCount())
+					m.bom_ref = nm;
+				m.name    = nm;
+				m.version = entry["version"];
+				String ty = entry["type"];
+				if(ty.GetCount())
+					m.type = ty;
+				CDXLicenses(entry, m);
+				CDXExtRefs(entry, m);
+				m.purl = entry["purl"];
+				m.external = tier;
+				cdx_ref_idx.Add(m.bom_ref, cs.GetCount() - 1);
+			}
+			int ci = ci_ext.Get(nm, -1);
+			if(ci < 0)
+				continue;
+			// CDXExtRefs folds vcs into originUrl; restore vcs/distribution split.
+			for(Value r : entry["externalReferences"]) {
+				String ty = r["type"], url = r["url"];
+				if(ty == "vcs")
+					cs[ci].vcsUrl = url;
+				else if(ty == "distribution")
+					cs[ci].originUrl = url;
+			}
+			if(clang && own_ci[0] >= 0)
+				AddDependency(cs[own_ci[0]], cs[ci].bom_ref);
+			// CRT calls ucrtbase; libunwind unwinds through ntdll.
+			AddDependency(cs[ci], "com.microsoft.windows");
+		}
+	}
+	return true;
+}
+
+// Stage 5c — win_target only. The OS node; emitted last so earlier OS edges
+// land on it. Returns true (never cancels).
+bool SBOMContext::AddWindowsPlatformNode()
+{
+	if(!win_target)
+		return true;
+
+	static const char *OS_REF = "com.microsoft.windows";
+	bool fresh;
+	CompIdxExt(OS_REF, fresh);
+	if(fresh) {
+		SBOMComponent& m = cs.Add();
+		m.type     = "operating-system";
+		m.bom_ref  = OS_REF;
+		m.name     = "Microsoft Windows";
+		m.external = T_DYNAMIC_PLATFORM;
+	}
+	if(own_ci[0] >= 0)
+		AddDependency(cs[own_ci[0]], OS_REF);
+	return true;
+}
+
 // MAIN ORCHESTRATION: CreateSBOMComponents
 
 Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
@@ -1897,103 +2009,14 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 		return pick(cs);
 	}
 
-	// llvm-mingw SBOM (Toolchain). Sibling of the MSVC block, deliberately
-	// NOT an else: libclang.dll ships from the installed llvm-mingw even in
-	// MSC-built IDEs. Metadata: bin/clang/sbom/sbom.cdx.json (native) or
-	// /opt/llvm-mingw/sbom/sbom.cdx.json (cross). Two core refs only
-	// (LLVM and mingw-w64 halves are independently versioned/CVE-tracked),
-	// auxiliaries ignored; absent file => no components. Tier decided here:
-	// static-third-party when the CLANG method linked these runtimes in,
-	// dynamic-bundled for DLL contributions (e.g. libclang.dll in MSC).
-	if(win_target) {
-		// The core refs are also what ide/clang's WIN32.sbom.json declares.
-		static const char *CORE_REFS[] = {
-			"org.llvm.llvm-project",
-			"org.mingw.w64",
-		};
-
-#ifdef PLATFORM_WIN32
-		String sbom_path = GetExeDirFile("bin/clang/sbom/sbom.cdx.json");
-#else
-		String sbom_path = "/opt/llvm-mingw/sbom/sbom.cdx.json";
-#endif
-		Value sbom = ParseJSON(LoadFile(sbom_path));
-		bool have_sbom = sbom["components"].Is<ValueArray>();
-
-		bool trigger = clang;
-		if(!trigger && have_sbom)
-			for(SBOMComponent& c : cs)
-				for(const String& dep : c.depends)
-					for(const char *ref : CORE_REFS)
-						if(dep == ref) {
-							trigger = true;
-							break;
-						}
-
-		if(have_sbom && trigger) {
-			int tier = clang ? T_STATIC_THIRD_PARTY : T_DYNAMIC_BUNDLED;
-			for(Value entry : sbom["components"]) {
-				String br = entry["bom-ref"];
-				bool core = false;
-				for(const char *ref : CORE_REFS)
-					if(br == ref) {
-						core = true;
-						break;
-					}
-				if(!core)
-					continue;       // distribution auxiliaries: not consumed here
-				String nm = entry["name"];
-				bool fresh;
-				CompIdxExt(nm, fresh);      // no ReadCDXComponent: no main-app edge here
-				if(fresh) {
-					SBOMComponent& m = cs.Add();
-					m.bom_ref = br;
-					if(!m.bom_ref.GetCount())
-						m.bom_ref = nm;
-					m.name    = nm;
-					m.version = entry["version"];
-					String ty = entry["type"];
-					if(ty.GetCount())
-						m.type = ty;
-					CDXLicenses(entry, m);
-					CDXExtRefs(entry, m);
-					m.purl = entry["purl"];
-					m.external = tier;
-					cdx_ref_idx.Add(m.bom_ref, cs.GetCount() - 1);
-				}
-				int ci = ci_ext.Get(nm, -1);
-				if(ci < 0)
-					continue;
-				// CDXExtRefs folds vcs into originUrl; restore vcs/distribution split.
-				for(Value r : entry["externalReferences"]) {
-					String ty = r["type"], url = r["url"];
-					if(ty == "vcs")
-						cs[ci].vcsUrl = url;
-					else if(ty == "distribution")
-						cs[ci].originUrl = url;
-				}
-				if(clang && own_ci[0] >= 0)
-					AddDependency(cs[own_ci[0]], cs[ci].bom_ref);
-				// CRT calls ucrtbase; libunwind unwinds through ntdll.
-				AddDependency(cs[ci], "com.microsoft.windows");
-			}
-		}
+	if(!AddLlvmMingwToolchain()) {
+		cs.Clear();
+		return pick(cs);
 	}
 
-	// Platform node — emitted last so earlier OS edges land on it.
-	if(win_target) {
-		static const char *OS_REF = "com.microsoft.windows";
-		bool fresh;
-		CompIdxExt(OS_REF, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.type     = "operating-system";
-			m.bom_ref  = OS_REF;
-			m.name     = "Microsoft Windows";
-			m.external = T_DYNAMIC_PLATFORM;
-		}
-		if(own_ci[0] >= 0)
-			AddDependency(cs[own_ci[0]], OS_REF);
+	if(!AddWindowsPlatformNode()) {
+		cs.Clear();
+		return pick(cs);
 	}
 	
 #ifdef PLATFORM_POSIX

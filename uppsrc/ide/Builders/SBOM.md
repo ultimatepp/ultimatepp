@@ -102,8 +102,10 @@ llvm-mingw components come from the toolchain's own SBOM
 stages over shared state (`cs`, `ci_ext`, `decls`, `own_ci`, memos). The
 refactor extracts the stages into private methods; as of this revision the
 graph plumbing, `GatherOwnPackages()`, `ResolveDeclarations()`,
-`ExpandWinVcpkg()` and `AddMsvcCrt()` are extracted, the remaining stage
-names below are the target method names.
+`ExpandWinVcpkg()`, `AddMsvcCrt()`, `AddLlvmMingwToolchain()` and
+`AddWindowsPlatformNode()` are extracted; `ClosePosixNeeded()`,
+`AddPosixBaseline()` and `ApplyLicenseOverrides()` remain driver-inline
+(target method names below).
 
 Shared graph plumbing used by every stage (member methods):
 
@@ -241,6 +243,7 @@ flag re-parsing.
 
 ### Stage 5b — AddLlvmMingwToolchain() (win_target)
 
+`bool AddLlvmMingwToolchain()` — guard inside; no Tick sites, never cancels.
 Runs for **every** Windows-target build, deliberately NOT an `else` of the
 MSVC block: `libclang.dll` ships from the installed llvm-mingw even in
 MSC-built IDEs. Trigger: `clang` build method, or some existing edge targets
