@@ -143,6 +143,7 @@ private:
 	bool   AddWindowsPlatformNode();
 	bool   ClosePosixNeeded();
 	bool   AddPosixBaseline();
+	bool   ApplyLicenseOverrides();
 
 	// Per-invocation driver state
 	Array<SBOMComponent>      cs;
@@ -2127,6 +2128,20 @@ bool SBOMContext::AddPosixBaseline()
 }
 #endif
 
+// Stage 6 — apply external-dependency license overrides (last, after all
+// fragments and expansions have run). Never cancels; returns true.
+bool SBOMContext::ApplyLicenseOverrides()
+{
+	for(SBOMComponent& c : cs) {
+		String ol = override_licenses.Get(c.name, Null);
+		if(ol.GetCount()) {
+			c.licenses.Clear();
+			c.licenses << ol;
+		}
+	}
+	return true;
+}
+
 // MAIN ORCHESTRATION: CreateSBOMComponents
 
 Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
@@ -2191,13 +2206,9 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 	}
 #endif
 	
-	// Final pass: apply license overrides
-	for(SBOMComponent& c : cs) {
-		String ol = override_licenses.Get(c.name, Null);
-		if(ol.GetCount()) {
-			c.licenses.Clear();
-			c.licenses << ol;
-		}
+	if(!ApplyLicenseOverrides()) {
+		cs.Clear();
+		return pick(cs);
 	}
 
 	return pick(cs);

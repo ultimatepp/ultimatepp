@@ -103,8 +103,10 @@ stages over shared state (`cs`, `ci_ext`, `decls`, `own_ci`, memos). The
 refactor extracts the stages into private methods; as of this revision the
 graph plumbing, `GatherOwnPackages()`, `ResolveDeclarations()`,
 `ExpandWinVcpkg()`, `AddMsvcCrt()`, `AddLlvmMingwToolchain()`,
-`AddWindowsPlatformNode()`, `ClosePosixNeeded()` and `AddPosixBaseline()`
-are extracted; only `ApplyLicenseOverrides()` remains driver-inline.
+`AddWindowsPlatformNode()`, `ClosePosixNeeded()`, `AddPosixBaseline()`
+and `ApplyLicenseOverrides()` are extracted. The driver is pure stage
+sequencing (~50 lines); all stages return `bool` (`false` = cancelled,
+the driver clears `cs` and returns empty).
 
 Shared graph plumbing used by every stage (member methods):
 
@@ -307,6 +309,7 @@ Dynamic NEEDED closure, BFS in rounds, batched:
 
 ### Stage 6 — ApplyLicenseOverrides()
 
+`bool ApplyLicenseOverrides()` — extracted, never cancels.
 `override_licenses` (from external-dependency info) replace the whole
 license vector of the named component.
 
