@@ -23,7 +23,7 @@ LAYOUT(ConfigLayout, 724, 468)
 	ITEM(Upp::Button, up, Tip(t_("Move up")).LeftPosZ(400, 24).BottomPosZ(5, 23))
 	ITEM(Upp::Button, edit, SetLabel(t_("Edit")).LeftPosZ(232, 64).BottomPosZ(5, 23))
 	ITEM(Upp::Button, remove, SetLabel(t_("Remove")).LeftPosZ(300, 68).BottomPosZ(5, 23))
-	ITEM(Upp::EditString, search, LeftPosZ(444, 124).TopPosZ(442, 19))
+	ITEM(Upp::EditString, search, RightPosZ(156, 124).BottomPosZ(7, 19))
 END_LAYOUT
 
 LAYOUT(ConfLayout, 764, 576)
