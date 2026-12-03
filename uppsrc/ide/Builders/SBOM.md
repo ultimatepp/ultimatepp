@@ -399,6 +399,13 @@ walking up ≤6 levels from INCLUDE entries (the manifest sits above the
     `T_DYNAMIC_BUNDLED`.
 16. `StaticOwner` returns `base` unchanged on Windows targets — kept callable
     but unreachable; do not "fix" into a host lookup.
+17. **dlopen'ed runtime libraries are invisible to the NEEDED closure**
+    (`ClosePosixNeeded` walks `DT_NEEDED` only). A package that dlopens a
+    runtime library must declare it in a `<name>.sbom.json` fragment
+    (e.g. `ide/clang/LINUX.sbom.json` declares `libclang` as
+    `dynamic-platform`; the Windows equivalent is covered by the
+    llvm-mingw toolchain block instead). BSD/MACOS stems are not yet
+    declared — `ide/clang` runtime is unreported on those hosts.
 
 ---
 
