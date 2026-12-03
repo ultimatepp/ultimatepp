@@ -39,6 +39,58 @@ struct SBOMLicDb {
 // SBOMContext — per-invocation context; utilities and caches per family.
 // Stage pipeline, families and invariants: see SBOM.md.
 
+// ------------------------------------------------------------------------
+// CycloneDX properties[{name,value}] hint reader.
+static String CDXProp(Value c, const char *key)
+{
+	for(Value p : c["properties"])
+		if(p["name"] == key)
+			return p["value"];
+	return String();
+}
+
+// licenses[] entries: {expression:...} or {license:{id:...}|{name:...}}
+static void CDXLicenses(Value c, SBOMComponent& m)
+{
+	for(Value l : c["licenses"]) {
+		String s = l["expression"];
+		if(!s.GetCount()) s = l["license"]["id"];
+		if(!s.GetCount()) s = l["license"]["name"];
+		if(s.GetCount())
+			m.licenses << s;
+	}
+}
+
+// externalReferences[] -> homepage / originUrl / sourceDistributions
+// (first hash of a ref wins).
+static void CDXExtRefs(Value c, SBOMComponent& m)
+{
+	for(Value r : c["externalReferences"]) {
+		String ty  = r["type"];
+		String url = r["url"];
+		if(!url.GetCount())
+			continue;
+		if(ty == "website") {
+			if(!m.homepage.GetCount())
+				m.homepage = url;
+		}
+		else if(ty == "distribution" || ty == "vcs") {
+			if(!m.originUrl.GetCount())
+				m.originUrl = url;
+		}
+		else if(ty == "source-distribution") {
+			String alg, sum;
+			for(Value h : r["hashes"]) {
+				String a = h["alg"], v = h["content"];
+				if(a.GetCount() && v.GetCount()) { alg = a; sum = v; break; }
+			}
+			m.sourceDistributions << MakeTuple<String, String, String>(url, alg, sum);
+		}
+	}
+}
+
+// CycloneDX fragment helpers (stateless)
+
 class SBOMContext {
 public:
 	SBOMContext(MakeBuild& mk_, const String& triplet_, const Workspace& wspc_,
@@ -74,6 +126,21 @@ public:
 	// Orchestration
 	Array<SBOMComponent> CreateSBOMComponents(Gate<int, int>& progress);
 	
+private:
+	void   AddDependency(SBOMComponent& m, const String& ref);
+	int    CompIdxExt(const String& nm, bool& fresh);
+	String RefOf(const String& nm);
+	int    TierByName(const String& s);
+	bool   Tick();
+	String GetResolvedOwner(const String& base);
+	void   ReadComponent(Value p, int pi);
+	void   ReadCDXComponent(Value p, int pi);
+	void   ReadCDXDocument(Value doc, int pi);
+
+	// Per-invocation driver state
+	Array<SBOMComponent>      cs;
+	VectorMap<String, int>    cdx_ref_idx;   // bom-ref -> cs index (fragment edges)
+
 protected:
 	// Value types
 	enum {
@@ -1227,215 +1294,206 @@ void SBOMContext::FillPkgMeta(SBOMComponent& m)
 		PacmanFillPkgMeta(m);
 }
 
+// Graph plumbing: every insertion MUST go through CompIdxExt (dedupe).
+void SBOMContext::AddDependency(SBOMComponent& m, const String& ref)
+{
+	if(m.bom_ref == ref)				// Drop self edges
+		return;
+	String h = m.bom_ref + "\v" + ref;	// directed edge key: (from, to)
+	if(deps_done.Find(h) >= 0)
+		return;
+	deps_done.Add(h);
+	m.depends << ref;
+}
+
+int SBOMContext::CompIdxExt(const String& nm, bool& fresh)
+{
+	if(seen_ext.Find(nm) >= 0) {
+		fresh = false;
+		return ci_ext.Get(nm, -1);
+	}
+	seen_ext.Add(nm);
+	ci_ext.Add(nm, cs.GetCount());
+	fresh = true;
+	return cs.GetCount();
+}
+
+// Canonical bom-ref for an existing name (fragment comps may carry
+// bom_ref != name); unknown names pass through unchanged.
+String SBOMContext::RefOf(const String& nm)
+{
+	int q = ci_ext.Get(nm, -1);
+	return q >= 0 ? cs[q].bom_ref : nm;
+}
+
+int SBOMContext::TierByName(const String& s)
+{
+	for(int i = 0; i < (int)T_COUNT; i++)
+		if(s == sbom_tier[i])
+			return i;
+	return -1;
+}
+
+bool SBOMContext::Tick()
+{
+	if(progress_done >= progress_total)
+		progress_total = progress_done + 1;
+	bool cancel = (*progress_gate)(progress_done, progress_total);
+	progress_done++;
+	return cancel;
+}
+
+// Embedded sbom.json fragment reader
+void SBOMContext::ReadComponent(Value p, int pi)
+{
+	String nm = p["name"];
+	if(nm.IsEmpty())
+		return;
+	bool fresh;
+	CompIdxExt(nm, fresh);
+	if(fresh) {
+		SBOMComponent& m = cs.Add();
+		m.bom_ref = p["bom-ref"];
+		if(!m.bom_ref.GetCount())
+			m.bom_ref = nm;
+		m.name      = nm;
+		m.version   = p["versionInfo"];
+		m.licenses << ~p["licenseConcluded"];
+		m.homepage  = p["homepage"];
+		m.originUrl = p["downloadLocation"];
+		String ty = p["type"];
+		if(ty.GetCount())
+			m.type = ty;
+		int t = TierByName(p["upp:deployment-mode"]);
+		m.external = t >= 0 ? t : T_DYNAMIC_BUNDLED;
+		for(Value r : p["externalRefs"])
+			if(r["referenceType"] == "purl")
+				m.purl = r["referenceLocator"];
+	}
+	int ci = ci_ext.Get(nm, -1);
+	if(ci >= 0 && own_ci[pi] >= 0)
+		AddDependency(cs[own_ci[pi]], cs[ci].bom_ref);
+}
+
+void SBOMContext::ReadCDXComponent(Value p, int pi)
+{
+	String nm = p["name"];
+	if(nm.IsEmpty())
+		return;
+	bool fresh;
+	CompIdxExt(nm, fresh);
+	if(fresh) {
+		SBOMComponent& m = cs.Add();
+		m.bom_ref = p["bom-ref"];
+		if(!m.bom_ref.GetCount())
+			m.bom_ref = nm;
+		m.name    = nm;
+		m.version = p["version"];
+		String ty = p["type"];
+		if(ty.GetCount())
+			m.type = ty;
+		CDXLicenses(p, m);
+		CDXExtRefs(p, m);
+		m.purl = p["purl"];
+		int t = TierByName(CDXProp(p, "upp:deployment-mode"));
+		m.external = t >= 0 ? t : T_DYNAMIC_BUNDLED;
+		cdx_ref_idx.Add(m.bom_ref, cs.GetCount() - 1);
+	}
+	int ci = ci_ext.Get(nm, -1);
+	if(ci >= 0 && own_ci[pi] >= 0)
+		AddDependency(cs[own_ci[pi]], cs[ci].bom_ref);
+}
+
+// components[] (+ one nesting level), then dependencies[] edges last,
+// so refs resolve regardless of declaration order. Unresolved refs
+// stay raw and are dropped at emission unless a later block defines them.
+void SBOMContext::ReadCDXDocument(Value doc, int pi)
+{
+	for(Value c : doc["components"]) {
+		ReadCDXComponent(c, pi);
+		for(Value c2 : c["components"])       // nested sub-components
+			ReadCDXComponent(c2, pi);
+	}
+	// Fragment-local refs first, then workspace packages; -1 = unknown,
+	// raw ref carried and filtered at emission.
+	auto ResolveRef = [&](const String& nm, String& bom_ref) -> int {
+		int ci = cdx_ref_idx.Get(nm, -1);
+		if(ci >= 0) {
+			bom_ref = cs[ci].bom_ref;
+			return ci;
+		}
+		for(int k = 0; k < own_ci.GetCount(); k++)
+			if(own_ci[k] >= 0 && cs[own_ci[k]].name == nm) {
+				bom_ref = cs[own_ci[k]].bom_ref;
+				return own_ci[k];
+			}
+		bom_ref = nm;
+		return -1;
+	};
+	for(Value d : doc["dependencies"]) {
+		String from_ref;
+		int from = ResolveRef(String(d["ref"]), from_ref);
+		if(from < 0)
+			continue;                         // source must exist to own an edge
+		for(Value t : d["dependsOn"]) {
+			String to_ref;
+			int ti = ResolveRef(String(t), to_ref);
+			if(to_ref != from_ref)
+				AddDependency(cs[from], to_ref);
+		}
+	}
+}
+
+// Memoized owner resolve; empty on win_target (host FS ≠ target FS).
+String SBOMContext::GetResolvedOwner(const String& base)
+{
+	if(win_target)
+		return String();
+
+	int q = file_owner_memo.Find(base);
+	if(q >= 0)
+		return file_owner_memo[q];
+
+	String file = FindSoPath(base);
+	String realpath;
+	int path_idx = candidate_files.Find(file);
+	if(path_idx < 0) {
+		realpath = RealFile(file);
+		candidate_files.Add(file);
+		resolved_file_to_base.Add(realpath);
+	} else {
+		realpath = resolved_file_to_base[path_idx];
+	}
+
+	String owner;
+#ifdef PLATFORM_POSIX
+	if(IsRPM() || IsDPKG())
+		owner = OwnerOfFileFast(realpath);
+#endif
+	if(!owner.GetCount())
+		owner = OwnerOfFile(realpath);   // host-only fallback; empty on Win32
+
+	file_owner_memo.Add(base, owner);
+	return owner;
+}
+
 // MAIN ORCHESTRATION: CreateSBOMComponents
 
 Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 {
-	Array<SBOMComponent> cs;
+	cs.Clear();
 
 	progress_gate = &progress;
 	own_ci.SetCount(wspc.GetCount(), -1);
 	all_host = AllHostPackagesList();
 	
-	// Graph plumbing: every insertion MUST go through CompIdxExt (dedupe).
-	auto AddDependency = [&](SBOMComponent& m, const String& ref) {
-		if(m.bom_ref == ref)				// Drop self edges
-			return;
-		String h = m.bom_ref + "\v" + ref;	// directed edge key: (from, to)
-		if(deps_done.Find(h) >= 0)
-			return;
-		deps_done.Add(h);
-		m.depends << ref;
-	};
-
-	auto CompIdxExt = [&](const String& nm, bool& fresh) -> int {
-		if(seen_ext.Find(nm) >= 0) {
-			fresh = false;
-			return ci_ext.Get(nm, -1);
-		}
-		seen_ext.Add(nm);
-		ci_ext.Add(nm, cs.GetCount());
-		fresh = true;
-		return cs.GetCount();
-	};
-	
-	// Canonical bom-ref for an existing name (fragment comps may carry
-	// bom_ref != name); unknown names pass through unchanged.
-	auto RefOf = [&](const String& nm) -> String {
-		int q = ci_ext.Get(nm, -1);
-		return q >= 0 ? cs[q].bom_ref : nm;
-	};
-	
-	auto TierByName = [&](const String& s) {
-		for(int i = 0; i < (int)T_COUNT; i++)
-			if(s == sbom_tier[i])
-				return i;
-		return -1;
-	};
-
-	auto Tick = [&]() -> bool {
-		if(progress_done >= progress_total)
-			progress_total = progress_done + 1;
-		bool cancel = (*progress_gate)(progress_done, progress_total);
-		progress_done++;
-		return cancel;
-	};
-
-	// Embedded sbom.json fragment reader
-	auto ReadComponent = [&](Value p, int pi) {
-		String nm = p["name"];
-		if(nm.IsEmpty())
-			return;
-		bool fresh;
-		CompIdxExt(nm, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.bom_ref = p["bom-ref"];
-			if(!m.bom_ref.GetCount())
-				m.bom_ref = nm;
-			m.name      = nm;
-			m.version   = p["versionInfo"];
-			m.licenses << ~p["licenseConcluded"];
-			m.homepage  = p["homepage"];
-			m.originUrl = p["downloadLocation"];
-			String ty = p["type"];
-			if(ty.GetCount())
-				m.type = ty;
-			int t = TierByName(p["upp:deployment-mode"]);
-			m.external = t >= 0 ? t : T_DYNAMIC_BUNDLED;
-			for(Value r : p["externalRefs"])
-				if(r["referenceType"] == "purl")
-					m.purl = r["referenceLocator"];
-		}
-		int ci = ci_ext.Get(nm, -1);
-		if(ci >= 0 && own_ci[pi] >= 0)
-			AddDependency(cs[own_ci[pi]], cs[ci].bom_ref);
-	};
-
-	// ------------------------------------------------------------------------
-	// CycloneDX properties[{name,value}] hint reader.
-	auto CDXProp = [](Value c, const char *key) -> String {
-		for(Value p : c["properties"])
-			if(p["name"] == key)
-				return p["value"];
-		return String();
-	};
-
-	// licenses[] entries: {expression:...} or {license:{id:...}|{name:...}}
-	auto CDXLicenses = [](Value c, SBOMComponent& m) {
-		for(Value l : c["licenses"]) {
-			String s = l["expression"];
-			if(!s.GetCount()) s = l["license"]["id"];
-			if(!s.GetCount()) s = l["license"]["name"];
-			if(s.GetCount())
-				m.licenses << s;
-		}
-	};
-
-	// externalReferences[] -> homepage / originUrl / sourceDistributions
-	// (first hash of a ref wins).
-	auto CDXExtRefs = [](Value c, SBOMComponent& m) {
-		for(Value r : c["externalReferences"]) {
-			String ty  = r["type"];
-			String url = r["url"];
-			if(!url.GetCount())
-				continue;
-			if(ty == "website") {
-				if(!m.homepage.GetCount())
-					m.homepage = url;
-			}
-			else if(ty == "distribution" || ty == "vcs") {
-				if(!m.originUrl.GetCount())
-					m.originUrl = url;
-			}
-			else if(ty == "source-distribution") {
-				String alg, sum;
-				for(Value h : r["hashes"]) {
-					String a = h["alg"], v = h["content"];
-					if(a.GetCount() && v.GetCount()) { alg = a; sum = v; break; }
-				}
-				m.sourceDistributions << MakeTuple<String, String, String>(url, alg, sum);
-			}
-		}
-	};
-
-	// bom-ref -> cs index, for edges declared in the document's dependencies[]
-	VectorMap<String, int> cdx_ref_idx;
-
-	auto ReadCDXComponent = [&](Value p, int pi) {
-		String nm = p["name"];
-		if(nm.IsEmpty())
-			return;
-		bool fresh;
-		CompIdxExt(nm, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.bom_ref = p["bom-ref"];
-			if(!m.bom_ref.GetCount())
-				m.bom_ref = nm;
-			m.name    = nm;
-			m.version = p["version"];
-			String ty = p["type"];
-			if(ty.GetCount())
-				m.type = ty;
-			CDXLicenses(p, m);
-			CDXExtRefs(p, m);
-			m.purl = p["purl"];
-			int t = TierByName(CDXProp(p, "upp:deployment-mode"));
-			m.external = t >= 0 ? t : T_DYNAMIC_BUNDLED;
-			cdx_ref_idx.Add(m.bom_ref, cs.GetCount() - 1);
-		}
-		int ci = ci_ext.Get(nm, -1);
-		if(ci >= 0 && own_ci[pi] >= 0)
-			AddDependency(cs[own_ci[pi]], cs[ci].bom_ref);
-	};
-
-	// components[] (+ one nesting level), then dependencies[] edges last,
-	// so refs resolve regardless of declaration order. Unresolved refs
-	// stay raw and are dropped at emission unless a later block defines them.
-	auto ReadCDXDocument = [&](Value doc, int pi) {
-		for(Value c : doc["components"]) {
-			ReadCDXComponent(c, pi);
-			for(Value c2 : c["components"])       // nested sub-components
-				ReadCDXComponent(c2, pi);
-		}
-		// Fragment-local refs first, then workspace packages; -1 = unknown,
-		// raw ref carried and filtered at emission.
-		auto ResolveRef = [&](const String& nm, String& bom_ref) -> int {
-			int ci = cdx_ref_idx.Get(nm, -1);
-			if(ci >= 0) {
-				bom_ref = cs[ci].bom_ref;
-				return ci;
-			}
-			for(int k = 0; k < own_ci.GetCount(); k++)
-				if(own_ci[k] >= 0 && cs[own_ci[k]].name == nm) {
-					bom_ref = cs[own_ci[k]].bom_ref;
-					return own_ci[k];
-				}
-			bom_ref = nm;
-			return -1;
-		};
-		for(Value d : doc["dependencies"]) {
-			String from_ref;
-			int from = ResolveRef(String(d["ref"]), from_ref);
-			if(from < 0)
-				continue;                         // source must exist to own an edge
-			for(Value t : d["dependsOn"]) {
-				String to_ref;
-				int ti = ResolveRef(String(t), to_ref);
-				if(to_ref != from_ref)
-					AddDependency(cs[from], to_ref);
-			}
-		}
-	};
-
 	// Stage 2: per-package gather
 	progress_done = 0;
 	progress_total = wspc.GetCount();
 	for(int i = 0; i < wspc.GetCount(); i++) {
 		if(Tick()) {
 			cs.Clear();
-			return cs;
+			return pick(cs);
 		}
 		const Package& pk = wspc.GetPackage(i);
 		String n = wspc[i];
@@ -1579,43 +1637,11 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 	}
 #endif
 
-	// Memoized owner resolve; empty on win_target (host FS ≠ target FS).
-	auto GetResolvedOwner = [&](const String& base) -> String {
-		if(win_target)
-			return String();
-	
-		int q = file_owner_memo.Find(base);
-		if(q >= 0)
-			return file_owner_memo[q];
-
-		String file = FindSoPath(base);
-		String realpath;
-		int path_idx = candidate_files.Find(file);
-		if(path_idx < 0) {
-			realpath = RealFile(file);
-			candidate_files.Add(file);
-			resolved_file_to_base.Add(realpath);
-		} else {
-			realpath = resolved_file_to_base[path_idx];
-		}
-
-		String owner;
-#ifdef PLATFORM_POSIX
-		if(IsRPM() || IsDPKG())
-			owner = OwnerOfFileFast(realpath);
-#endif
-		if(!owner.GetCount())
-			owner = OwnerOfFile(realpath);   // host-only fallback; empty on Win32
-
-		file_owner_memo.Add(base, owner);
-		return owner;
-	};
-
 	// Step 3 — resolution + tier assignment
 	for(const Decl& d : decls) {
 		if(Tick()) {
 			cs.Clear();
-			return cs;
+			return pick(cs);
 		}
 		int tier;
 		String nm = d.name;
@@ -1693,7 +1719,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 		for(int i = 0; i < vnames.GetCount(); i++) {
 			if(Tick()) {
 				cs.Clear();
-				return cs;
+				return pick(cs);
 			}
 			String name = vnames[i];
 			
@@ -1951,7 +1977,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 
 		int head = 0;
 		while(head < queue.GetCount()) {
-			if(Tick()) { cs.Clear(); return cs; }
+			if(Tick()) { cs.Clear(); return pick(cs); }
 			int round_end = queue.GetCount();
 
 			Vector<String> round;            // the new frontier
@@ -2025,7 +2051,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 				progress_total = progress_done + 1;
 				if(Tick()) {
 					cs.Clear();
-					return cs;
+					return pick(cs);
 				}
 				String nm = IsRPM() || IsPACMAN() ? "glibc" : "libc6";
 				bool fresh;
@@ -2045,7 +2071,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 				for(const char *rt : {"c", "m", "stdc++", "gcc_s"}) {
 					if(Tick()) {
 						cs.Clear();
-						return cs;
+						return pick(cs);
 					}
 					String owner = OwnerOfFileFast(DynOwnerFile(rt));
 					if(owner.IsEmpty() && IsRPM())
@@ -2081,7 +2107,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 		}
 	}
 
-	return cs;
+	return pick(cs);
 }
 
 // Entry Points — delegate to SBOMContext
