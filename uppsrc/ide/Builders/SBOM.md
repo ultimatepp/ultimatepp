@@ -101,8 +101,9 @@ llvm-mingw components come from the toolchain's own SBOM
 `CreateSBOMComponents()` is the driver. Conceptually it is a pipeline of
 stages over shared state (`cs`, `ci_ext`, `decls`, `own_ci`, memos). The
 refactor extracts the stages into private methods; as of this revision the
-graph plumbing, `GatherOwnPackages()` and `ResolveDeclarations()` are
-extracted, the remaining stage names below are the target method names.
+graph plumbing, `GatherOwnPackages()`, `ResolveDeclarations()` and
+`ExpandWinVcpkg()` are extracted, the remaining stage names below are the
+target method names.
 
 Shared graph plumbing used by every stage (member methods):
 
@@ -202,7 +203,8 @@ Per `Decl`:
 
 ### Stage 4 — ExpandWinVcpkg() (win_target only)
 
-BFS over `DECL_EXTERNAL_DEPENDENCY` names:
+`bool ExpandWinVcpkg()` — returns `true` immediately when `!win_target`
+(guard inside the method); `false` on cancel. BFS over `DECL_EXTERNAL_DEPENDENCY` names:
 
 - For each name, read vcpkg's installed-port SPDX
   (`<vcpkg>/installed/<triplet>/share/<name>/vcpkg.spdx.json`),

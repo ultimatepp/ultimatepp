@@ -137,6 +137,7 @@ private:
 	void   ReadCDXDocument(Value doc, int pi);
 	bool   GatherOwnPackages();
 	bool   ResolveDeclarations();
+	bool   ExpandWinVcpkg();
 
 	// Per-invocation driver state
 	Array<SBOMComponent>      cs;
@@ -1700,6 +1701,104 @@ bool SBOMContext::ResolveDeclarations()
 	return true;
 }
 
+// Stage 4 — win_target only: vcpkg transitive expansion. Fills port
+// metadata, expands depend-info closure (children inherit parent tier),
+// harvests source distributions, resolves pedigree. No-op when !win_target.
+// Returns false on cancel.
+bool SBOMContext::ExpandWinVcpkg()
+{
+	if(!win_target)
+		return true;
+
+	Index<String> vnames;
+	for(const Decl& d : decls)
+		if(d.decl == DECL_EXTERNAL_DEPENDENCY)
+			vnames.FindAdd(d.name);
+	progress_total = progress_done + vnames.GetCount();
+	for(int i = 0; i < vnames.GetCount(); i++) {
+		if(Tick())
+			return false;
+		String name = vnames[i];
+		
+		Value spdx = ParseJSON(LoadFile(
+			GetFileFolder(VcpkgExe()) + "/installed/" + triplet + "/share/" + name + "/vcpkg.spdx.json"));
+		for(Value p : spdx["packages"])
+			if(p["SPDXID"] == "SPDXRef-port") {
+				int q = ci_ext.Get(name, -1);
+				if(q < 0)
+					break;
+				SBOMComponent& m = cs[q];
+				int parent_tier = m.external;   // hoisted: m dangles after cs.Add()
+				m.version = p["versionInfo"];
+				String lic = p["licenseConcluded"];
+				if(!IsEmpty(lic)) {
+					m.licenses.Clear();
+					m.licenses << ~lic;
+				}
+				m.homepage = p["homepage"];
+				m.originUrl = p["downloadLocation"];
+				for(Value r : p["externalRefs"])
+					if(r["referenceType"] == "purl")
+						m.purl = r["referenceLocator"];
+				for(String dep : Split(Split(Split(Sys(VcpkgExe() + " depend-info " + name),
+												CharFilterCrLf).Top(), ':').Top(), ',')) {
+					dep = TrimBoth(dep);
+					if(dep.GetCount() && !dep.StartsWith("vcpkg-")) {
+						bool fresh;
+						CompIdxExt(dep, fresh);
+						if(fresh) {
+							SBOMComponent& mc = cs.Add();
+							mc.bom_ref = mc.name = dep;
+							mc.external = parent_tier;      // FIX: was m.external (stale after cs.Add())
+							VcpkgFillFromInstalledList(mc, dep);
+						}
+						int fq = ci_ext.Get(name, -1);
+						if(fq >= 0)
+							AddDependency(cs[fq], dep);
+						if(vnames.Find(dep) < 0) {
+							vnames.Add(dep);
+							progress_total++;
+						}
+					}
+				}
+				for(Value p2 : spdx["packages"]) {
+					String id = p2["SPDXID"];
+					if(id.StartsWith("SPDXRef-resource-")) {
+						String url = p2["downloadLocation"];
+						if(!IsEmpty(url) && url != "NONE")
+							for(Value ch : p2["checksums"])
+								cs[q].sourceDistributions
+								<< MakeTuple<String, String, String>(~url, ~ch["algorithm"], ~ch["checksumValue"]);
+					}
+				}
+				// Pedigree anchor (runs after the resource loop).
+				{
+					String viaTag;
+					String psha = VcpkgPedigreeCommit(m, viaTag);
+					if(psha.GetCount()) {
+						m.pedigreeCommits << psha;
+						if(viaTag.GetCount())
+							m.pedigreeNotes =
+								"Upstream source state resolved from tag '" + viaTag
+								+ "' via git ls-remote at SBOM generation time";
+						else
+							m.pedigreeNotes =
+								"Upstream source state declared by commit-pinned source distribution";
+						String repoPath, ref;
+						for(const auto& sd : m.sourceDistributions)
+							if(ParseGitRefURL(sd.a, repoPath, ref) &&
+							   !IsPortsTreeRef(repoPath)) {
+								m.pedigreeRepoUrl = "https://" + repoPath;
+								break;
+							}
+					}
+				}
+				break;
+			}
+	}
+	return true;
+}
+
 // MAIN ORCHESTRATION: CreateSBOMComponents
 
 Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
@@ -1732,95 +1831,9 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 	}
 
 	// Windows vcpkg transitive expansion
-	if(win_target) {
-		Index<String> vnames;
-		for(const Decl& d : decls)
-			if(d.decl == DECL_EXTERNAL_DEPENDENCY)
-				vnames.FindAdd(d.name);
-		progress_total = progress_done + vnames.GetCount();
-		for(int i = 0; i < vnames.GetCount(); i++) {
-			if(Tick()) {
-				cs.Clear();
-				return pick(cs);
-			}
-			String name = vnames[i];
-			
-			Value spdx = ParseJSON(LoadFile(
-				GetFileFolder(VcpkgExe()) + "/installed/" + triplet + "/share/" + name + "/vcpkg.spdx.json"));
-			for(Value p : spdx["packages"])
-				if(p["SPDXID"] == "SPDXRef-port") {
-					int q = ci_ext.Get(name, -1);
-					if(q < 0)
-						break;
-					SBOMComponent& m = cs[q];
-					int parent_tier = m.external;   // hoisted: m dangles after cs.Add()
-					m.version = p["versionInfo"];
-					String lic = p["licenseConcluded"];
-					if(!IsEmpty(lic)) {
-						m.licenses.Clear();
-						m.licenses << ~lic;
-					}
-					m.homepage = p["homepage"];
-					m.originUrl = p["downloadLocation"];
-					for(Value r : p["externalRefs"])
-						if(r["referenceType"] == "purl")
-							m.purl = r["referenceLocator"];
-					for(String dep : Split(Split(Split(Sys(VcpkgExe() + " depend-info " + name),
-													CharFilterCrLf).Top(), ':').Top(), ',')) {
-						dep = TrimBoth(dep);
-						if(dep.GetCount() && !dep.StartsWith("vcpkg-")) {
-							bool fresh;
-							CompIdxExt(dep, fresh);
-							if(fresh) {
-								SBOMComponent& mc = cs.Add();
-								mc.bom_ref = mc.name = dep;
-								mc.external = parent_tier;      // FIX: was m.external (stale after cs.Add())
-								VcpkgFillFromInstalledList(mc, dep);
-							}
-							int fq = ci_ext.Get(name, -1);
-							if(fq >= 0)
-								AddDependency(cs[fq], dep);
-							if(vnames.Find(dep) < 0) {
-								vnames.Add(dep);
-								progress_total++;
-							}
-						}
-					}
-					for(Value p2 : spdx["packages"]) {
-						String id = p2["SPDXID"];
-						if(id.StartsWith("SPDXRef-resource-")) {
-							String url = p2["downloadLocation"];
-							if(!IsEmpty(url) && url != "NONE")
-								for(Value ch : p2["checksums"])
-									cs[q].sourceDistributions
-									<< MakeTuple<String, String, String>(~url, ~ch["algorithm"], ~ch["checksumValue"]);
-						}
-					}
-					// Pedigree anchor (runs after the resource loop).
-					{
-						String viaTag;
-						String psha = VcpkgPedigreeCommit(m, viaTag);
-						if(psha.GetCount()) {
-							m.pedigreeCommits << psha;
-							if(viaTag.GetCount())
-								m.pedigreeNotes =
-									"Upstream source state resolved from tag '" + viaTag
-									+ "' via git ls-remote at SBOM generation time";
-							else
-								m.pedigreeNotes =
-									"Upstream source state declared by commit-pinned source distribution";
-							String repoPath, ref;
-							for(const auto& sd : m.sourceDistributions)
-								if(ParseGitRefURL(sd.a, repoPath, ref) &&
-								   !IsPortsTreeRef(repoPath)) {
-									m.pedigreeRepoUrl = "https://" + repoPath;
-									break;
-								}
-						}
-					}
-					break;
-				}
-		}
+	if(!ExpandWinVcpkg()) {
+		cs.Clear();
+		return pick(cs);
 	}
 
 	// MSVC CRT: /MT embeds CRT+UCRT (builder-resolved crt_dyn bit, no
