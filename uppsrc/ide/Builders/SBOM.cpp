@@ -141,6 +141,8 @@ private:
 	bool   AddMsvcCrt();
 	bool   AddLlvmMingwToolchain();
 	bool   AddWindowsPlatformNode();
+	bool   ClosePosixNeeded();
+	bool   AddPosixBaseline();
 
 	// Per-invocation driver state
 	Array<SBOMComponent>      cs;
@@ -1967,6 +1969,164 @@ bool SBOMContext::AddWindowsPlatformNode()
 	return true;
 }
 
+#ifdef PLATFORM_POSIX
+bool SBOMContext::ClosePosixNeeded()
+{
+	if(win_target)
+		return true;
+
+	// NEEDED closure: BFS, batched per round (readelf -d + readlink -f).
+	Vector<String> queue;               // loader file paths
+	Vector<String> qfrom;               // owning package of each file
+	Index<String>   discovered;         // enqueued-or-walked: each file enters exactly once
+
+	for(const Decl& d : decls) {
+		if(d.decl == DECL_EXTERNAL_DEPENDENCY) continue;
+		String ext = ToLower(GetFileExt(d.name));
+		bool dynq = ext == ".so" || ext == ".dll"
+				|| d.decl == DECL_DYNAMIC_LIBRARY
+				|| d.decl == DECL_LIBRARY && link_mode == LINK_DYNAMIC;
+		if(!dynq) continue;
+		String owner = GetResolvedOwner(d.name);
+		if(!owner.GetCount()) continue;
+		String file = FindSoPath(d.name);
+		if(file.IsEmpty()) continue;
+		int ri = candidate_files.Find(file);	// filled by GetResolvedOwner above
+		String rfile = ri >= 0 ? resolved_file_to_base[ri] : RealFile(file);
+		if(discovered.Find(rfile) < 0) {		// key on realpath, like step 4's transitive enqueue
+			discovered.Add(rfile);
+			queue.Add(rfile);
+			qfrom.Add(owner);
+		}
+	}
+
+	int head = 0;
+	while(head < queue.GetCount()) {
+		if(Tick()) return false;
+		int round_end = queue.GetCount();
+
+		Vector<String> round;            // the new frontier
+		for(int i = head; i < round_end; i++)
+			round.Add(queue[i]);
+
+		Vector<Vector<String>> needed = BatchReadelfNeeded(round);
+
+		// One readlink -f for the whole round. Pre-trim is required:
+		// without it the line count is args+1, the guard fails, and
+		// every transitive loses its owner.
+		Index<String> rawfiles;
+		for(const Vector<String>& ns : needed)
+			for(const String& sn : ns)
+				rawfiles.FindAdd(FindSonameFile(sn));   // may be empty
+
+		VectorMap<String, String> real_of;
+		{
+			Vector<String> args;
+			for(const String& p : rawfiles)
+				if(p.GetCount())
+					args.Add(p);
+			if(args.GetCount()) {
+				String out = TrimBoth(Sys("readlink -f \"" + Join(args, "\" \"") + "\""));
+				Vector<String> lines = Split(out, '\n', false);
+				if(lines.GetCount() == args.GetCount())
+					for(int i = 0; i < args.GetCount(); i++)
+						real_of.Add(args[i], TrimBoth(lines[i]));
+			}
+		}
+
+		// Attribute the round's edges and enqueue the newly discovered files.
+		for(int i = 0; i < round.GetCount(); i++) {
+			String from = qfrom[head + i];
+			for(const String& sn : needed[i]) {
+				String rawfile = FindSonameFile(sn);
+				String nfile = real_of.Get(rawfile, String());
+				if(!nfile.GetCount()) nfile = rawfile;
+
+				String owner = nfile.GetCount() ? OwnerOfFileFast(nfile) : String();
+				if(owner.IsEmpty())
+					owner = SonameOwnerDB().Get(sn, String());   // RPM provides + DPKG shlibs
+
+				String nm = owner.GetCount() ? owner : sn;
+
+				bool fresh;
+				CompIdxExt(nm, fresh);
+				if(fresh) {
+					SBOMComponent& m = cs.Add();
+					m.bom_ref = m.name = nm;
+					m.external = T_DYNAMIC_PLATFORM_TRANSITIVE;
+					if(IsRPM() || IsDPKG())
+						FillPkgMeta(m);
+				}
+				int fq = ci_ext.Get(from, -1);
+				if(fq >= 0)
+					AddDependency(cs[fq], nm);
+				if(nfile.GetCount() && discovered.Find(nfile) < 0) {
+					discovered.Add(nfile);
+					queue.Add(nfile);           // <- the closure edge that was lost
+					qfrom.Add(nm);
+				}
+			}
+		}
+		head = round_end;
+	}
+	return true;
+}
+
+bool SBOMContext::AddPosixBaseline()
+{
+	if(win_target)
+		return true;
+
+	// Toolchain baseline (POSIX only)
+	if(!msvc) {
+		if(mk.mainconfigparam.Find("PORTABLE_HYBRID") >= 0) {
+			progress_total = progress_done + 1;
+			if(Tick())
+				return false;
+			String nm = IsRPM() || IsPACMAN() ? "glibc" : "libc6";
+			bool fresh;
+			CompIdxExt(nm, fresh);
+			if(fresh) {
+				SBOMComponent& m = cs.Add();
+				m.bom_ref = m.name = nm;
+				m.external = T_DYNAMIC_PLATFORM;
+				if(IsRPM() || IsDPKG() || IsPACMAN())
+					FillPkgMeta(m);
+			}
+			if(own_ci[0] >= 0)
+				AddDependency(cs[own_ci[0]], nm);
+		}
+		else if(link_mode == LINK_DYNAMIC) {
+			progress_total = progress_done + 4;
+			for(const char *rt : {"c", "m", "stdc++", "gcc_s"}) {
+				if(Tick())
+					return false;
+				String owner = OwnerOfFileFast(DynOwnerFile(rt));
+				if(owner.IsEmpty() && IsRPM())
+					owner = SonameOwnerDB().Get("lib" + String(rt) + ".so.1", String());
+				String nm = owner.GetCount() ? owner : String("lib") + rt;
+				bool fresh;
+				int c = CompIdxExt(nm, fresh);
+				if(fresh) {
+					SBOMComponent& m = cs.Add();
+					m.bom_ref = m.name = nm;
+					m.external = T_DYNAMIC_PLATFORM;
+					if(IsRPM() || IsDPKG() || IsPACMAN())
+						FillPkgMeta(m);
+
+				}
+				else if(cs[c].external > T_DYNAMIC_PLATFORM)
+					cs[c].external = T_DYNAMIC_PLATFORM;    // direct req outranks transitive discovery
+					
+				if(own_ci[0] >= 0)
+					AddDependency(cs[own_ci[0]], nm);
+			}
+		}
+	}
+	return true;
+}
+#endif
+
 // MAIN ORCHESTRATION: CreateSBOMComponents
 
 Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
@@ -2020,152 +2180,14 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 	}
 	
 #ifdef PLATFORM_POSIX
-	if(!win_target) {
-		// NEEDED closure: BFS, batched per round (readelf -d + readlink -f).
-		Vector<String> queue;               // loader file paths
-		Vector<String> qfrom;               // owning package of each file
-		Index<String>   discovered;         // enqueued-or-walked: each file enters exactly once
+	if(!ClosePosixNeeded()) {
+		cs.Clear();
+		return pick(cs);
+	}
 
-		for(const Decl& d : decls) {
-			if(d.decl == DECL_EXTERNAL_DEPENDENCY) continue;
-			String ext = ToLower(GetFileExt(d.name));
-			bool dynq = ext == ".so" || ext == ".dll"
-					|| d.decl == DECL_DYNAMIC_LIBRARY
-					|| d.decl == DECL_LIBRARY && link_mode == LINK_DYNAMIC;
-			if(!dynq) continue;
-			String owner = GetResolvedOwner(d.name);
-			if(!owner.GetCount()) continue;
-			String file = FindSoPath(d.name);
-			if(file.IsEmpty()) continue;
-			int ri = candidate_files.Find(file);	// filled by GetResolvedOwner above
-			String rfile = ri >= 0 ? resolved_file_to_base[ri] : RealFile(file);
-			if(discovered.Find(rfile) < 0) {		// key on realpath, like step 4's transitive enqueue
-				discovered.Add(rfile);
-				queue.Add(rfile);
-				qfrom.Add(owner);
-			}
-		}
-
-		int head = 0;
-		while(head < queue.GetCount()) {
-			if(Tick()) { cs.Clear(); return pick(cs); }
-			int round_end = queue.GetCount();
-
-			Vector<String> round;            // the new frontier
-			for(int i = head; i < round_end; i++)
-				round.Add(queue[i]);
-
-			Vector<Vector<String>> needed = BatchReadelfNeeded(round);
-
-			// One readlink -f for the whole round. Pre-trim is required:
-			// without it the line count is args+1, the guard fails, and
-			// every transitive loses its owner.
-			Index<String> rawfiles;
-			for(const Vector<String>& ns : needed)
-				for(const String& sn : ns)
-					rawfiles.FindAdd(FindSonameFile(sn));   // may be empty
-
-			VectorMap<String, String> real_of;
-			{
-				Vector<String> args;
-				for(const String& p : rawfiles)
-					if(p.GetCount())
-						args.Add(p);
-				if(args.GetCount()) {
-					String out = TrimBoth(Sys("readlink -f \"" + Join(args, "\" \"") + "\""));
-					Vector<String> lines = Split(out, '\n', false);
-					if(lines.GetCount() == args.GetCount())
-						for(int i = 0; i < args.GetCount(); i++)
-							real_of.Add(args[i], TrimBoth(lines[i]));
-				}
-			}
-
-			// Attribute the round's edges and enqueue the newly discovered files.
-			for(int i = 0; i < round.GetCount(); i++) {
-				String from = qfrom[head + i];
-				for(const String& sn : needed[i]) {
-					String rawfile = FindSonameFile(sn);
-					String nfile = real_of.Get(rawfile, String());
-					if(!nfile.GetCount()) nfile = rawfile;
-
-					String owner = nfile.GetCount() ? OwnerOfFileFast(nfile) : String();
-					if(owner.IsEmpty())
-						owner = SonameOwnerDB().Get(sn, String());   // RPM provides + DPKG shlibs
-
-					String nm = owner.GetCount() ? owner : sn;
-
-					bool fresh;
-					CompIdxExt(nm, fresh);
-					if(fresh) {
-						SBOMComponent& m = cs.Add();
-						m.bom_ref = m.name = nm;
-						m.external = T_DYNAMIC_PLATFORM_TRANSITIVE;
-						if(IsRPM() || IsDPKG())
-							FillPkgMeta(m);
-					}
-					int fq = ci_ext.Get(from, -1);
-					if(fq >= 0)
-						AddDependency(cs[fq], nm);
-					if(nfile.GetCount() && discovered.Find(nfile) < 0) {
-						discovered.Add(nfile);
-						queue.Add(nfile);           // <- the closure edge that was lost
-						qfrom.Add(nm);
-					}
-				}
-			}
-			head = round_end;
-		}
-		
-		// Step 5 — toolchain baseline (POSIX only)
-		if(!msvc) {
-			if(mk.mainconfigparam.Find("PORTABLE_HYBRID") >= 0) {
-				progress_total = progress_done + 1;
-				if(Tick()) {
-					cs.Clear();
-					return pick(cs);
-				}
-				String nm = IsRPM() || IsPACMAN() ? "glibc" : "libc6";
-				bool fresh;
-				CompIdxExt(nm, fresh);
-				if(fresh) {
-					SBOMComponent& m = cs.Add();
-					m.bom_ref = m.name = nm;
-					m.external = T_DYNAMIC_PLATFORM;
-					if(IsRPM() || IsDPKG() || IsPACMAN())
-						FillPkgMeta(m);
-				}
-				if(own_ci[0] >= 0)
-					AddDependency(cs[own_ci[0]], nm);
-			}
-			else if(link_mode == LINK_DYNAMIC) {
-				progress_total = progress_done + 4;
-				for(const char *rt : {"c", "m", "stdc++", "gcc_s"}) {
-					if(Tick()) {
-						cs.Clear();
-						return pick(cs);
-					}
-					String owner = OwnerOfFileFast(DynOwnerFile(rt));
-					if(owner.IsEmpty() && IsRPM())
-						owner = SonameOwnerDB().Get("lib" + String(rt) + ".so.1", String());
-					String nm = owner.GetCount() ? owner : String("lib") + rt;
-					bool fresh;
-					int c = CompIdxExt(nm, fresh);
-					if(fresh) {
-						SBOMComponent& m = cs.Add();
-						m.bom_ref = m.name = nm;
-						m.external = T_DYNAMIC_PLATFORM;
-						if(IsRPM() || IsDPKG() || IsPACMAN())
-							FillPkgMeta(m);
-
-					}
-					else if(cs[c].external > T_DYNAMIC_PLATFORM)
-						cs[c].external = T_DYNAMIC_PLATFORM;    // direct req outranks transitive discovery
-						
-					if(own_ci[0] >= 0)
-						AddDependency(cs[own_ci[0]], nm);
-				}
-			}
-		}
+	if(!AddPosixBaseline()) {
+		cs.Clear();
+		return pick(cs);
 	}
 #endif
 	

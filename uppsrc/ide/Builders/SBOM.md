@@ -102,10 +102,9 @@ llvm-mingw components come from the toolchain's own SBOM
 stages over shared state (`cs`, `ci_ext`, `decls`, `own_ci`, memos). The
 refactor extracts the stages into private methods; as of this revision the
 graph plumbing, `GatherOwnPackages()`, `ResolveDeclarations()`,
-`ExpandWinVcpkg()`, `AddMsvcCrt()`, `AddLlvmMingwToolchain()` and
-`AddWindowsPlatformNode()` are extracted; `ClosePosixNeeded()`,
-`AddPosixBaseline()` and `ApplyLicenseOverrides()` remain driver-inline
-(target method names below).
+`ExpandWinVcpkg()`, `AddMsvcCrt()`, `AddLlvmMingwToolchain()`,
+`AddWindowsPlatformNode()`, `ClosePosixNeeded()` and `AddPosixBaseline()`
+are extracted; only `ApplyLicenseOverrides()` remains driver-inline.
 
 Shared graph plumbing used by every stage (member methods):
 
@@ -278,6 +277,8 @@ its tier.
 
 ### Stage 5d — ClosePosixNeeded() (PLATFORM_POSIX, !win_target)
 
+`bool ClosePosixNeeded()` — guard inside (`win_target` → `return true`);
+`false` on cancel. Defined and called under `#ifdef PLATFORM_POSIX`.
 Dynamic NEEDED closure, BFS in rounds, batched:
 
 - Seed: for each dynamic decl with a resolved owner, its realpath.
@@ -292,6 +293,9 @@ Dynamic NEEDED closure, BFS in rounds, batched:
   depending package; newly found files enqueue (closure keyed on realpath).
 
 ### Stage 5e — AddPosixBaseline() (PLATFORM_POSIX, !win_target, !msvc)
+
+`bool AddPosixBaseline()` — guard inside; `false` on cancel; under
+`#ifdef PLATFORM_POSIX` like the closure.
 
 - `PORTABLE_HYBRID`: single glibc/libc6 platform component (name by package
   manager: `glibc` on RPM/PACMAN, `libc6` on DPKG), edge from main app.
