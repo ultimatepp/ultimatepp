@@ -43,9 +43,9 @@ umk: config
 theide: umk
 	@echo "Building TheIDE"
 	@if clang++ --version >/dev/null 2>&1; then \
-		./umk ./uppsrc ide CLANG -brsH ./theide; \
+		./umk ./uppsrc ide CLANG -brs ./theide; \
 	else \
-		./umk ./uppsrc ide GCC -brsH ./theide; \
+		./umk ./uppsrc ide GCC -brs ./theide; \
 	fi
 
 run:

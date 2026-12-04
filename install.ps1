@@ -7,10 +7,11 @@ $ErrorActionPreference = "Stop"
 
 $root = $PSScriptRoot
 Set-Location $root
-$state = Join-Path $root ".install"
+$state = Join-Path $root "bin\.install"
 $clang = Join-Path $root "bin\clang"
 $mingit = Join-Path $root "bin\mingit"
-$vcpkg = Join-Path $root "vcpkg"
+$vcpkg = Join-Path $root "bin\vcpkg"
+$vcpkgExe = Join-Path $vcpkg "vcpkg.exe"
 
 New-Item -ItemType Directory -Force -Path $state | Out-Null
 
@@ -133,8 +134,8 @@ $gitExe = Join-Path $mingit "cmd\git.exe"
 $vcpkgExe = Join-Path $vcpkg "vcpkg.exe"
 
 # vcpkg
-if (-not (Test-Step "vcpkg")) {
-    if (-not (Test-Path $vcpkgExe)) {
+if (-not (Test-Step "vcpkg") -or -not (Test-Path $vcpkgExe)) {
+    if (-not (Test-Path (Join-Path $vcpkg "bootstrap-vcpkg.bat"))) {
         if (Test-Path $vcpkg) {
             Remove-Item -Recurse -Force $vcpkg
         }
@@ -233,7 +234,6 @@ if (-not (Test-Step "umk")) {
 if (-not (Test-Step "theide")) {
     $clangTriple = switch ($llvmArch) {
         "aarch64" { "aarch64-w64-mingw32" }
-        "i686" { "i686-w64-mingw32" }
         default { "x86_64-w64-mingw32" }
     }
     $bmFile = Join-Path $root "_TEMP_.bm"
@@ -260,14 +260,14 @@ if (-not (Test-Step "theide")) {
         'ALLOW_PRECOMPILED_HEADERS = "1";'
         'DISABLE_BLITZ = "0";'
         'PATH = "${METHOD_DIR}/bin/clang/bin;${METHOD_DIR}/bin/clang/' + $clangTriple + '/bin";'
-        'INCLUDE = "${METHOD_DIR}/vcpkg/installed/' + $triplet + '/include";'
-        'LIB = "${METHOD_DIR}/vcpkg/installed/' + $triplet + '/lib";'
+        'INCLUDE = "${METHOD_DIR}/bin/vcpkg/installed/' + $triplet + '/include";'
+        'LIB = "${METHOD_DIR}/bin/vcpkg/installed/' + $triplet + '/lib";'
         'LINKMODE_LOCK = "0";'
     ) | Set-Content -Path $bmFile
 
     $env:PATH = "$(Join-Path $clang 'bin');$(Join-Path $mingit 'cmd');$env:PATH"
     $log = Join-Path $state "theide-build.log"
-    & (Join-Path $root "umk.exe") "./uppsrc" "ide" "_TEMP_" "-brH" "./theide" *> $log
+    & (Join-Path $root "umk.exe") "./uppsrc" "ide" "_TEMP_" "-br" "./theide" *> $log
     $umkExitCode = $LASTEXITCODE
     Remove-Item -Force -ErrorAction SilentlyContinue $bmFile
     if ($umkExitCode -ne 0) {

@@ -1,6 +1,5 @@
 /.cache/
 /.config/
-/.install/
 /.local/
 /.vscode/
 /bin/
@@ -18,6 +17,8 @@
 /main.lru
 /repo.cfg
 /setup-path*
+/ide.colors
+/ide.key
 /theide*
 /theide.app
 /umk*
