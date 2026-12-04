@@ -1,0 +1,26 @@
+{
+	"bomFormat": "CycloneDX",
+	"specVersion": "1.7",
+	"components": [
+		{
+			"type": "library",
+			"name": "libclang",
+			"bom-ref": "libclang",
+			"description": "libclang runtime library, dlopen'ed by ide/clang at runtime from the target platform's package manager (e.g. libclang1-NN on Debian/Ubuntu, llvm-clang-libs on RPM). Exact package and version are resolved by the dynamic loader, not known at build time.",
+			"licenses": [
+				{ "license": { "id": "Apache-2.0" } }
+			],
+			"properties": [
+				{ "name": "upp:deployment-mode", "value": "dynamic-platform" }
+			]
+		}
+	],
+	"dependencies": [
+		{
+			"ref": "ultimatepp/ide/clang",
+			"dependsOn": [
+				"libclang"
+			]
+		}
+	]
+}

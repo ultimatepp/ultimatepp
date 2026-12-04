@@ -23,5 +23,6 @@ file
 	Indexer.cpp,
 	Info readonly separator,
 	Copying,
-	WIN32.sbom.json;
+	WIN32.sbom.json,
+	LINUX.sbom.json;
 
