@@ -65,6 +65,7 @@ public:
 	void            Pick(RichText&& txt, Zoom z);
 	void            SetQTF(const char *qtf, Zoom z = Zoom(1, 1));
 	const RichText& Get() const                               { return text; }
+	RichText        PickText();
 	String          GetQTF(byte cs = CHARSET_UTF8) const      { return AsQTF(text, cs); }
 	
 	int             GetCursor() const                         { return cursor; }

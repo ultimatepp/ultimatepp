@@ -1,0 +1,43 @@
+name: macOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+  pull_request:
+    branches:
+      - master
+      - stable
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - ".gitignore"
+      - ".clang-format"
+      - ".editorconfig"
+
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-mac:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install dependencies
+        run: make deps RUN_ARGS="--non-interactive"
+      - name: Build umk
+        run: make umk
+      - name: Build TheIDE
+        run: make theide
