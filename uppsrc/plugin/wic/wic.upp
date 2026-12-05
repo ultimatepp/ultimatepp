@@ -1,0 +1,15 @@
+description "Windows Imaging Component (WIC) raster support\3770,128,128";
+
+acceptflags
+	WICDIAG_VERBOSE;
+
+uses
+	Draw;
+
+library(WIN32) ole32;
+
+file
+	wic.h,
+	wicifd.h,
+	wicupp.cpp;
+
