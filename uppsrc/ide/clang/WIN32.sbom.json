@@ -1,41 +1,13 @@
 {
 	"bomFormat": "CycloneDX",
 	"specVersion": "1.7",
-	"components": [
+	"components": [],
+	"dependencies": [
 		{
-			"type": "library",
-			"name": "libclang",
-			"bom-ref": "bundled.libclang",
-			"version": "21.1.1",
-			"licenses": [
-				{
-					"expression": "Apache-2.0 WITH LLVM-exception"
-				}
-			],
-			"externalReferences": [
-				{
-					"type": "website",
-					"url": "https://clang.llvm.org/"
-				},
-				{
-					"type": "vcs",
-					"url": "https://github.com/llvm/llvm-project"
-				},
-				{
-					"type": "distribution",
-					"url": "https://github.com/llvm/llvm-project"
-				},
-				{
-					"type": "source-distribution",
-					"url": "https://github.com/llvm/llvm-project/archive/5a86dc996c26299de63effc927075dcbfb924167.zip"
-				}
-			],
-			"purl": "pkg:github/llvm/llvm-project@5a86dc996c26299de63effc927075dcbfb924167",
-			"properties": [
-				{
-					"name": "upp:deployment-mode",
-					"value": "dynamic-bundled"
-				}
+			"ref": "ultimatepp/ide/clang",
+			"dependsOn": [
+				"org.llvm.llvm-project",
+				"org.mingw.w64"
 			]
 		}
 	]
