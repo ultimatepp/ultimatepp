@@ -36,12 +36,59 @@ struct SBOMLicDb {
 	}
 };
 
-// ============================================================================
-// SBOMContext Class — All utility functions and caches as members.
-// Sections per family: neutral/ELF, dpkg, RPM, git, vcpkg, windows toolchain.
-// BREW later: one new section + dispatch hooks at the IsDPKG()/IsRPM()
-// branch points (// BREW: later drop-in).
-// ============================================================================
+// SBOMContext — per-invocation context; utilities and caches per family.
+// Stage pipeline, families and invariants: see SBOM.md.
+
+// CycloneDX fragment helpers (stateless)
+
+// CycloneDX properties[{name,value}] hint reader.
+static String CDXProp(Value c, const char *key)
+{
+	for(Value p : c["properties"])
+		if(p["name"] == key)
+			return p["value"];
+	return String();
+}
+
+// licenses[] entries: {expression:...} or {license:{id:...}|{name:...}}
+static void CDXLicenses(Value c, SBOMComponent& m)
+{
+	for(Value l : c["licenses"]) {
+		String s = l["expression"];
+		if(!s.GetCount()) s = l["license"]["id"];
+		if(!s.GetCount()) s = l["license"]["name"];
+		if(s.GetCount())
+			m.licenses << s;
+	}
+}
+
+// externalReferences[] -> homepage / originUrl / sourceDistributions
+// (first hash of a ref wins).
+static void CDXExtRefs(Value c, SBOMComponent& m)
+{
+	for(Value r : c["externalReferences"]) {
+		String ty  = r["type"];
+		String url = r["url"];
+		if(!url.GetCount())
+			continue;
+		if(ty == "website") {
+			if(!m.homepage.GetCount())
+				m.homepage = url;
+		}
+		else if(ty == "distribution" || ty == "vcs") {
+			if(!m.originUrl.GetCount())
+				m.originUrl = url;
+		}
+		else if(ty == "source-distribution") {
+			String alg, sum;
+			for(Value h : r["hashes"]) {
+				String a = h["alg"], v = h["content"];
+				if(a.GetCount() && v.GetCount()) { alg = a; sum = v; break; }
+			}
+			m.sourceDistributions << MakeTuple<String, String, String>(url, alg, sum);
+		}
+	}
+}
 
 class SBOMContext {
 public:
@@ -51,8 +98,7 @@ public:
 		bm = GetMethodVars(mk.method);
 		cc = builder.CompilerName();
 
-		// Tier tree — once, against package 0's config (one PackageConfig
-		// call feeding both link_mode and win_target, as before)
+		// Package 0's config decides link_mode and win_target.
 		Index<String> main_cfg = mk.PackageConfig(wspc, 0, bm, mk.mainconfigparam, host, builder);
 		link_mode = LinkMode(main_cfg);
 #ifdef PLATFORM_WIN32
@@ -76,16 +122,35 @@ public:
 #endif
 	}
 	
-	// ------------------------------------------------------------------------
-	// Public orchestration: CreateSBOMComponents
-	// ------------------------------------------------------------------------
+	// Orchestration
 	Array<SBOMComponent> CreateSBOMComponents(Gate<int, int>& progress);
 	
+private:
+	void   AddDependency(SBOMComponent& m, const String& ref);
+	int    CompIdxExt(const String& nm, bool& fresh);
+	String RefOf(const String& nm);
+	int    TierByName(const String& s);
+	bool   Tick();
+	String GetResolvedOwner(const String& base);
+	void   ReadComponent(Value p, int pi);
+	void   ReadCDXComponent(Value p, int pi);
+	void   ReadCDXDocument(Value doc, int pi);
+	bool   GatherOwnPackages();
+	bool   ResolveDeclarations();
+	bool   ExpandWinVcpkg();
+	bool   AddMsvcCrt();
+	bool   AddLlvmMingwToolchain();
+	bool   AddWindowsPlatformNode();
+	bool   ClosePosixNeeded();
+	bool   AddPosixBaseline();
+	bool   ApplyLicenseOverrides();
+
+	// Per-invocation driver state
+	Array<SBOMComponent>      cs;
+	VectorMap<String, int>    cdx_ref_idx;   // bom-ref -> cs index (fragment edges)
+
 protected:
-	// ------------------------------------------------------------------------
-	// Enums & value types
-	// ------------------------------------------------------------------------
-	
+	// Value types
 	enum {
 		LINK_STATIC,
 		LINK_DYNAMIC
@@ -112,9 +177,6 @@ protected:
 		String source;
 	};
 
-	// ------------------------------------------------------------------------
-	// NEUTRAL / ELF HELPER FUNCTIONS (pm-agnostic)
-	// ------------------------------------------------------------------------
 	
 	// ldconfig cache: one Sys() call, parsed once in C++
 	Vector<Tuple<String, String>>& LdconfigSoDB();
@@ -136,10 +198,6 @@ protected:
 	String DynOwnerFile(const String& base);
 	String StaticOwner(const String& base);
 	
-	// ------------------------------------------------------------------------
-	// DPKG FAMILY FUNCTIONS
-	// ------------------------------------------------------------------------
-	
 	void DpkgBuildFileOwnerDB();
 	void DpkgBuildShlibsOwnerDB();
 	
@@ -152,9 +210,7 @@ protected:
 	
 	void DpkgFillPkgMeta(SBOMComponent& m);
 	
-	// ------------------------------------------------------------------------
-	// RPM FAMILY FUNCTIONS
-	// ------------------------------------------------------------------------
+
 	
 	void RpmBuildFileOwnerDB();
 	void RpmBuildSonameOwnerDB();
@@ -162,19 +218,13 @@ protected:
 	String RpmDistro();
 	void RpmFillPkgMeta(SBOMComponent& m);
 
-	// ------------------------------------------------------------------------
 	// PACMAN FAMILY FUNCTIONS
-	//-------------------------------------------------------------------------
-	
 	void PacmanBuildFileOwnerDB();
 	String PacmanNamespace();
 	String PacmanDistro();
 	void PacmanFillPkgMeta(SBOMComponent& m);
 
-	// ------------------------------------------------------------------------
 	// GIT FAMILY FUNCTIONS
-	// ------------------------------------------------------------------------
-	
 	Tuple<String, String, String, String> GitResolveCommit(const String& repo_root);
 	String GitRepoTopLevel(const String& dir);
 	String GitOriginOf(const String& dir);
@@ -185,41 +235,29 @@ protected:
 	String GitTagCommit(const String &repo, const String &tag);
 	String PkgName(const String& s);
 
-	// ------------------------------------------------------------------------
 	// VCPKG FAMILY FUNCTIONS
-	// ------------------------------------------------------------------------
-	
 	bool IsVcpkgPort(const String& a);
 	void VcpkgFillFromInstalledList(SBOMComponent& m, const String& name);
 	String VcpkgPedigreeCommit(const SBOMComponent& m, String& viaTag);
 	bool IsPortsTreeRef(const String& repoPath);
 	bool ParseGitRefURL(String url, String& repoPath, String& ref);
-	
-	// ------------------------------------------------------------------------
-	// WINDOWS TOOLCHAIN FAMILY
-	// ------------------------------------------------------------------------
 
-	String MingwCrtVersion();
+	// WINDOWS TOOLCHAIN FAMILY
+	// Toolchain runtime versions come from bin/clang/sbom/sbom.cdx.json;
+	// only the MSVC CRT/SDK is probed here.
 	String MsvcCrtVersion();
 	String WindowsSdkVersion();
-	String ClangVersion();
 	String FindUpwards(const String& dir, const String& filename, int maxdepth);
 
-	// ------------------------------------------------------------------------
 	// NEUTRAL TIERING / DISPATCH HELPERS
-	// ------------------------------------------------------------------------
-	
 	int LinkMode(const Index<String>& cfg);
 	int DynTierOf(const String& dyn_owner);
 	int VcpkgTier(int lm);
 	int DeclTier(int decl, const String& name, int lm, int dyn_tier);
 	Vector<String> TargetDependencyKeys(bool wt);
 	void FillPkgMeta(SBOMComponent& m);
-	
-	// ------------------------------------------------------------------------
+
 	// Environment (fixed per invocation)
-	// ------------------------------------------------------------------------
-	
 	MakeBuild&       mk;              // owns method vars and PackageConfig
 	const String&    triplet;
 	const Workspace& wspc;
@@ -234,12 +272,8 @@ protected:
 	bool             clang = false;
 	bool             md = false;
 	String           git;
-	
-	// ------------------------------------------------------------------------
-	// CACHE MEMBERS (instance-scoped: fresh per invocation, isolated across
-	// concurrent CreateSBOMComponents calls). No locking — builds are
-	// serialized on one driving thread.
-	// ------------------------------------------------------------------------
+
+	// Caches (instance-scoped, no locking: one driving thread per build)
 	
 	// Neutral/ELF caches
 	Vector<Tuple<String, String>> so_db;
@@ -269,12 +303,9 @@ protected:
 	VectorMap<String, Tuple<String, String, String, String>> git_commit_cache;
 	VectorMap<String, String> repo_origin;
 	VectorMap<String, String> repo_prefix;
-	VectorMap<String, String> tag_commit_cache;  // "repo|tag" -> resolved sha ("" = resolution failed/not attempted)
-	
-	// ------------------------------------------------------------------------
+	VectorMap<String, String> tag_commit_cache;  // "repo|tag" -> resolved sha ("" = failed/not attempted)
+
 	// Per-invocation bookkeeping for CreateSBOMComponents
-	// ------------------------------------------------------------------------
-	
 	Index<String>             deps_done;
 	Index<String>             seen_ext;
 	VectorMap<String, int>    ci_ext;
@@ -292,9 +323,7 @@ protected:
 	Gate<int, int>* progress_gate = nullptr;
 };
 
-// ============================================================================
 // NEUTRAL / ELF HELPER IMPLEMENTATION
-// ============================================================================
 
 Vector<Tuple<String, String>>& SBOMContext::LdconfigSoDB()
 {
@@ -483,12 +512,9 @@ String SBOMContext::StaticOwner(const String& base)
 #endif
 }
 
-// ============================================================================
 // DPKG FAMILY IMPLEMENTATION
-// ============================================================================
 
-// Pure file I/O from /var/lib/dpkg/info/<pkg>[:arch].list files. Registers
-// both spellings (/usr/x and /x) at load — merged-usr alias.
+// dpkg file lists; both '/usr/x' and '/x' spellings registered (merged-usr).
 void SBOMContext::DpkgBuildFileOwnerDB()
 {
 	FindFile ff("/var/lib/dpkg/info/*.list");
@@ -508,9 +534,7 @@ void SBOMContext::DpkgBuildFileOwnerDB()
 	}
 }
 
-// Debian-native soname index: /var/lib/dpkg/info/*.shlibs
-// Format (Policy 8.6.4.2): [type:] libname sover deps...
-//   "libgcc_s 1 libgcc-s1 (>= 3.3)" -> libgcc_s.so.1 -> libgcc-s1
+// Debian shlibs: "[type:] libname sover deps..." (Policy 8.6.4.2).
 void SBOMContext::DpkgBuildShlibsOwnerDB()
 {
 	const char *INFO = "/var/lib/dpkg/info/";
@@ -645,9 +669,7 @@ void SBOMContext::DpkgFillPkgMeta(SBOMComponent& m)
 	}
 }
 
-// ============================================================================
 // RPM FAMILY IMPLEMENTATION
-// ============================================================================
 
 // One line per package: NAME \t file \t file ... \t
 void SBOMContext::RpmBuildFileOwnerDB()
@@ -762,9 +784,7 @@ void SBOMContext::RpmFillPkgMeta(SBOMComponent& m)
 	m.purl << quals;
 }
 
-// ============================================================================
 // PACMAN FAMILY IMPLEMENTATION
-// ============================================================================
 
 // One line per file: pkgname /path/to/file
 void SBOMContext::PacmanBuildFileOwnerDB()
@@ -839,9 +859,7 @@ void SBOMContext::PacmanFillPkgMeta(SBOMComponent& m)
 
     m.purl << quals;
 }
-// ============================================================================
 // GIT FAMILY IMPLEMENTATION
-// ============================================================================
 
 // Cache keyed by canonical root; quoted git -C "<root>". Failure ->
 // all-empty tuple.
@@ -860,12 +878,8 @@ Tuple<String, String, String, String> SBOMContext::GitResolveCommit(const String
 	if(!SplitTo(log_out, ' ', hash, sha1, ts)) {
 		hash = ""; sha1 = ""; ts = "";
 	}
-	// Plain "git describe", no flags — matches the verified interactive
-	// behavior. Annotated-tag lineage yields "<tag>-<N>-g<abbrev>"; HEAD
-	// sitting exactly on a tag yields just "<tag>". No reachable tags ->
-	// git exits nonzero, stdout empty -> desc stays empty and the caller
-	// falls back to the timestamp#abbrev stamp. One exec per repo root,
-	// served from the cache thereafter.
+	// Plain "git describe"; empty when no reachable tags (caller falls back
+	// to the date-anchored stamp). One exec per repo root, cached.
 	String desc = TrimBoth(HostSys(git + " -C \"" + repo_root
 	                      + "\" describe"));
 
@@ -874,15 +888,8 @@ Tuple<String, String, String, String> SBOMContext::GitResolveCommit(const String
 	return entry;
 }
 
-// Human-facing component.version for git-origin packages. Reads the cached
-// describe probe (commit.d): tag-anchored lineage ("<tag>-<N>-g<abbrev>")
-// when tags exist. Tagless fork / shallow clone / export: commit.d is
-// empty — instead of fabricating a describe-like lineage, anchor on the
-// commit's own date, already cached in commit.c: "<yyyy-mm-dd>-g<abbrev>".
-// The date+hash pair is unique, chronologically sortable, and honest about
-// what is known; the '-g' suffix preserves describe's visual grammar so
-// both forms read identically to git-literate reviewers. The exact pin
-// lives in purl/sourceDistributions either way.
+// Component.version for git-origin packages: describe when reachable,
+// else "<yyyymmdd>-g<abbrev>" anchored on the commit date.
 String SBOMContext::GitDescribe(const Tuple<String, String, String, String>& commit)
 {
 	String d = commit.d;
@@ -895,9 +902,7 @@ String SBOMContext::GitDescribe(const Tuple<String, String, String, String>& com
 	return String();
 }
 
-// Walk up directories over known repo tops (positive-only caching in
-// repo_origin; negatives deliberately never cached — a subdir may itself be
-// a repo), then one rev-parse --show-toplevel + one remote.origin.url per repo.
+// Negative results are never cached: a subdir may itself be a repo.
 String SBOMContext::GitRepoTopLevel(const String& dir)
 {
 	String d = CanonDir(dir);
@@ -922,11 +927,8 @@ String SBOMContext::GitRepoTopLevel(const String& dir)
 	return root;
 }
 
-// Resolve a tag to its commit SHA. Tries the peeled form first
-// (annotated tags -> the tagged commit), then the plain ref
-// (lightweight tags point directly at the commit). Returns empty
-// when the tag doesn't exist or the network is unavailable —
-// callers must treat empty as "unknown", never as "not shipped".
+// Empty result = unknown (tag missing or network unavailable), never "not shipped":
+// annotated tag first ("^{}"), then lightweight.
 String SBOMContext::GitTagCommit(const String &repo, const String &tag)
 {
 	Vector<String> forms;
@@ -950,12 +952,7 @@ String SBOMContext::GitOriginOf(const String& dir)
 	return root.GetCount() ? repo_origin.Get(root) : String();
 }
 
-// origin -> (owner, repo) for pkg:github, derived strictly from
-// remote.origin.url (already normalized to https:// by GitRepoTopLevel).
-// GitHub-shaped hosts only — gitlab/gitee/bare/self-hosted origins have
-// no valid pkg:github identity and yield empties (caller omits purl).
-// Lowercase per the purl github type definition (owner+repo case-fold).
-// Handles trailing "/", ".git", and "OWNER/REPO/" depths beyond 2.
+// GitHub hosts only; non-GitHub origins yield empties (no pkg:github identity).
 Tuple<String, String> SBOMContext::ParseGithubRepoId(String origin)
 {
 	Tuple<String, String> empty = MakeTuple(String(), String());
@@ -982,12 +979,7 @@ Tuple<String, String> SBOMContext::ParseGithubRepoId(String origin)
 	return MakeTuple(ToLower(owner), ToLower(repo));
 }
 
-// Repo-root-relative POSIX path of an in-repo package dir, for the purl
-// subpath — via git itself, so separators/nesting never mismatch the
-// string forms of root and package dir. "--show-prefix" prints
-// "uppsrc/ide/Core/" for a cwd inside the repo, empty at the root,
-// and fails (stderr, empty stdout) outside any repo — empty result
-// means "omit subpath", never "guess".
+// Repo-root-relative POSIX path via git itself, for the purl subpath; empty = omit.
 String SBOMContext::GitSubpath(const String& repo_root, const String& pkg_dir)
 {
 	String out = TrimBoth(HostSys(git + " -C \"" + pkg_dir + "\" rev-parse --show-prefix"));
@@ -1031,9 +1023,7 @@ String SBOMContext::PkgName(const String& s)
 	return repo_prefix[q] + n;   // <- original-case n, not the folded key
 }
 
-// ============================================================================
 // VCPKG FAMILY IMPLEMENTATION
-// ============================================================================
 
 bool SBOMContext::IsVcpkgPort(const String& a)
 {
@@ -1052,10 +1042,7 @@ void SBOMContext::VcpkgFillFromInstalledList(SBOMComponent& m, const String& nam
 		}
 }
 
-// Parses "git+https://github.com/owner/repo@ref" into (host, repoPath, ref).
-// Returns false when not a git+https URL, when it carries no @ref,
-// or when the ref names a ports-tree pointer (excluded by design).
-
+// "git+https://host/owner/repo@ref"; false when no @ref or not this scheme.
 bool SBOMContext::ParseGitRefURL(String url, String& repoPath, String& ref)
 {
 	static const String PREFIX = "git+https://";
@@ -1092,31 +1079,13 @@ bool SBOMContext::IsPortsTreeRef(const String& repoPath)
 	       low.Find("/microsoft/") >= 0 && low.EndsWith("/vcpkg");
 }
 
-// ------------------------------------------------------------
-// Resolve one vcpkg component to an upstream commit, with a
-// process-wide cache and multi-form evidence preference:
-//
-//   1. exact commit already pinned by a source-distribution
-//      (rare; sljit-style sub-pins ship this shape)
-//   2. commit pinned by purl
-//   3. a git+https source-distribution tag, resolved via
-//      ls-remote (GitTagCommit)
-//
-// Tag resolution honours evidence precedence (declared pin beats
-// derived), so ordering among source-distributions matters: the
-// FIRST resolvable upstream ref wins, mirroring the generator's
-// first-hash-wins attitude.
-// ------------------------------------------------------------
+// Upstream commit of one vcpkg port. Evidence precedence: declared commit pin
+// (own repo only) > purl hex pin > tag resolved via ls-remote (cached).
+// Hex pins of foreign repos are nested materials, never this component's pedigree.
 
 String SBOMContext::VcpkgPedigreeCommit(const SBOMComponent& m, String& viaTag)
 {
-	viaTag = String();   // stays empty for declared pins; carries the tag for ls-remote resolutions
-
-	// 0. Prefer an explicitly declared commit, wherever stated.
-	//    ports-tree refs never resolve (no upstream identity).
-	//    Externally pinned commits (e.g. sljit via api.github.com
-	//    contents refs, or a @<sha> in a git+https distribution)
-	//    win over tag resolution: declared pin beats derived.
+	viaTag = String();   // empty for declared pins; the tag for ls-remote resolutions
 
 	auto IsHexRef = [](const String& s) {
 		if(s.GetCount() < 40 || s.GetCount() > 64)
@@ -1127,13 +1096,6 @@ String SBOMContext::VcpkgPedigreeCommit(const SBOMComponent& m, String& viaTag)
 		return true;
 	};
 	
-	// 1. source-distribution(s). The component's own upstream is the
-	//    first tag-bearing git+https ref; a commit-pinned ref is a
-	//    declared pin ONLY when it names the same repo (or is the sole
-	//    upstream evidence). Hex pins from FOREIGN repos are nested
-	//    materials (e.g. sljit vendored inside pcre2's deps/) - they
-	//    stay in sourceDistributions but never become this component's
-	//    pedigree.
 	String upstreamRepo, upstreamTag, pinnedSha, pinnedRepo;
 
 	for(const auto& sd : m.sourceDistributions) {
@@ -1158,23 +1120,17 @@ String SBOMContext::VcpkgPedigreeCommit(const SBOMComponent& m, String& viaTag)
 	// belongs to a nested material and the component's own tag resolves.
 	if(pinnedSha.GetCount()	&& (upstreamTag.IsEmpty() || ToLower(pinnedRepo) == ToLower(upstreamRepo)))
 		return pinnedSha;
-	
-	// 2. purl: a commit-pinned purl (unlikely for vcpkg, but future-proof)
-	//    is equally a declared pin.
-	{
-		static const String PREF = "pkg:";
-		String p = m.purl;
-		if(p.StartsWith(PREF)) {
-			int at = p.ReverseFind('@');
-			if(at >= 0) {
-				int q = p.Find('?'), h2 = p.Find('#');
-				int cut = -1;
-				if(q >= 0) cut = q;
-				if(h2 >= 0 && (cut < 0 || h2 < cut)) cut = h2;
-				String v = p.Mid(at + 1, ((cut >= 0 ? cut : p.GetCount()) - (at + 1)));
-				if(IsHexRef(v))
-					return v;
-			}
+
+	if(m.purl.StartsWith("pkg:")) {
+		int at = m.purl.ReverseFind('@');
+		if(at >= 0) {
+			int q = m.purl.Find('?'), h2 = m.purl.Find('#');
+			int cut = -1;
+			if(q >= 0) cut = q;
+			if(h2 >= 0 && (cut < 0 || h2 < cut)) cut = h2;
+			String v = m.purl.Mid(at + 1, ((cut >= 0 ? cut : m.purl.GetCount()) - (at + 1)));
+			if(IsHexRef(v))
+				return v;
 		}
 	}
 
@@ -1195,41 +1151,10 @@ String SBOMContext::VcpkgPedigreeCommit(const SBOMComponent& m, String& viaTag)
 	return sha;
 }
 
-// ============================================================================
-// WINDOWS TOOLCHAIN IMPLEMENTATION
-// ============================================================================
+// NEUTRAL TIERING / DISPATCH HELPERS
 
-String SBOMContext::MingwCrtVersion()
-{
-	String maj, min, fix;
-	Vector<String> path = Split(bm.Get("PATH", ""), ';');
-	for(String p : path){
-		String s = LoadFile(GetFileFolder(p) + "/include/_mingw_mac.h");
-		if(!s.IsEmpty()){
-			auto M = [&](const char *n) {
-				int m = s.FindAfter(n);
-				if(m >= 0){
-					String ss = s.Mid(m, 50);
-					ss.Replace("\t"," ");
-					Vector<String> v = Split(ss, '\n', true);
-					if(v.GetCount()) return TrimBoth(v[0]);
-				}
-				return String();
-			};
-			if((maj = M("__MINGW64_VERSION_MAJOR")).GetCount()) {
-				if((min = M("__MINGW64_VERSION_MINOR")).GetCount())
-					if((fix = M("__MINGW64_VERSION_BUGFIX")).GetCount())
-						min << '.' << fix;
-				return maj + '.' + min;
-			}
-		}
-	}
-	return String();
-}
-
-// Walks up from <dir> looking for <filename>. Used to locate SDKManifest.xml,
-// which sits above the INCLUDE entries (<...>\Include\<sdkver>\ucrt) rather
-// than inside any of them.
+// Walks up from <dir> looking for <filename> (SDKManifest.xml sits above
+// the INCLUDE entries, not inside them).
 String SBOMContext::FindUpwards(const String& dir, const String& filename, int maxdepth)
 {
 	String d = TrimBoth(dir);
@@ -1247,10 +1172,8 @@ String SBOMContext::FindUpwards(const String& dir, const String& filename, int m
 	return String();
 }
 
-// Reads _VC_CRT_{MAJOR,MINOR,BUILD}_VERSION from crtversion.h found in the
-// build method's INCLUDE path; composes "14.51.36244". The header is
-// authoritative over the toolset folder name — the CRT is serviced
-// independently (folder 15.61.36231 vs header 14.51.36244 in the wild).
+// _VC_CRT_*_VERSION macros from crtversion.h on the INCLUDE path. The header
+// is authoritative over the toolset folder name: the CRT is serviced separately.
 String SBOMContext::MsvcCrtVersion()
 {
 	for(String p : Split(bm.Get("INCLUDE", ""), ';')) {
@@ -1282,9 +1205,7 @@ String SBOMContext::MsvcCrtVersion()
 	return String();
 }
 
-// SDKManifest.xml carries PlatformIdentity = "UAP, Version=10.0.26100.0".
-// Located by walking up from each INCLUDE entry; depth 6 comfortably covers
-// <kits>\<ver>\Include\<sdkver>\{ucrt,um,winrt,cppwinrt}.
+// "UAP, Version=10.0.26100.0" from SDKManifest.xml, walked up from INCLUDE.
 String SBOMContext::WindowsSdkVersion()
 {
 	for(String p : Split(bm.Get("INCLUDE", ""), ';')) {
@@ -1312,59 +1233,7 @@ String SBOMContext::WindowsSdkVersion()
 	return String();
 }
 
-// "clang version 23.1.3 (https://github.com/llvm/llvm-project.git 0d261d1...)"
-// "Ubuntu clang version 18.1.3 (1ubuntu1)"  -> bare "18.1.3"
-// Probed through the builder so the build method's PATH applies.
-// "clang version 23.1.3 (https://github.com/llvm/llvm-project.git 0d261d1...)"
-// "Ubuntu clang version 18.1.3 (1ubuntu1)"  -> bare "18.1.3"
-// cc has no path, so the build method's PATH is walked — the same
-// mechanism as MingwCrtVersion(). Same ';' split caveat as there.
-String SBOMContext::ClangVersion()
-{
-	Vector<String> path = Split(bm.Get("PATH", ""), ';');
-	for(String p : path) {
-		p = TrimBoth(p);
-		if(!p.GetCount())
-			continue;
-		String exe = AppendFileName(p, cc);
-		if(!FileExists(exe)) {
-#ifdef PLATFORM_WIN32
-			exe << ".exe";
-			if(!FileExists(exe))
-#endif
-				continue;
-		}
-		LDUMP(exe);
-		String call = "\"" + exe + "\" --version";
-		LDUMP(call);
-		
-		String out = Sys("\"" + exe + "\" --version");
-		int q = out.Find("clang version ");
-		if(q < 0)
-			continue;
-		q += 14;
-		int e = q;
-		while(e < out.GetCount() && (IsDigit(out[e]) || out[e] == '.'))
-			e++;
-		String v = out.Mid(q, e - q);
-		if(v.GetCount())
-			return v;
-	}
-	// cc not under the build method PATH (system-wide compiler): bare name
-	String out = Sys(cc + " --version");
-	int q = out.Find("clang version ");
-	if(q < 0)
-		return String();
-	q += 14;
-	int e = q;
-	while(e < out.GetCount() && (IsDigit(out[e]) || out[e] == '.'))
-		e++;
-	return out.Mid(q, e - q);
-}
-
-// ============================================================================
 // NEUTRAL TIERING / DISPATCH HELPERS
-// ============================================================================
 
 int SBOMContext::LinkMode(const Index<String>& cfg)
 {
@@ -1386,13 +1255,13 @@ int SBOMContext::DeclTier(int decl, const String& name, int lm, int dyn_tier)
 {
 	String ext = ToLower(GetFileExt(name));
 	if(ext == ".a" || ext == ".lib")
-		return T_STATIC_THIRD_PARTY;	// explicit static file
+		return T_STATIC_THIRD_PARTY;   // explicit static file
 	if(ext == ".so" || ext == ".dll")
-		return dyn_tier;				// explicit dynamic file
+		return dyn_tier;   // explicit dynamic file
 	switch(decl) {
 	case DECL_STATIC_LIBRARY:
 	case DECL_EXTERNAL_DEPENDENCY:
-		return T_STATIC_THIRD_PARTY;	// always
+		return T_STATIC_THIRD_PARTY;
 	case DECL_DYNAMIC_LIBRARY:
 		return dyn_tier;				// forced dynamic: provider rule even in
 										// static builds, never T_STATIC_THIRD_PARTY
@@ -1433,216 +1302,199 @@ void SBOMContext::FillPkgMeta(SBOMComponent& m)
 		PacmanFillPkgMeta(m);
 }
 
-// ============================================================================
-// MAIN ORCHESTRATION: CreateSBOMComponents
-// ============================================================================
-
-Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
+// Graph plumbing: every insertion MUST go through CompIdxExt (dedupe).
+void SBOMContext::AddDependency(SBOMComponent& m, const String& ref)
 {
-	Array<SBOMComponent> cs;
+	if(m.bom_ref == ref)				// Drop self edges
+		return;
+	String h = m.bom_ref + "\v" + ref;	// directed edge key: (from, to)
+	if(deps_done.Find(h) >= 0)
+		return;
+	deps_done.Add(h);
+	m.depends << ref;
+}
 
-	progress_gate = &progress;
-	own_ci.SetCount(wspc.GetCount(), -1);
-	all_host = AllHostPackagesList();
-	
-	// External-component bookkeeping — the duplicate-component and
-	// duplicate-edge guard for the whole graph. Every component insertion
-	// path MUST go through CompIdxExt before emitting.
-	auto AddDependency = [&](SBOMComponent& m, const String& ref) {
-		if(m.bom_ref == ref)				// Drop self edges
-			return;
-		String h = m.bom_ref + "\v" + ref;	// directed edge key: (from, to)
-		if(deps_done.Find(h) >= 0)
-			return;
-		deps_done.Add(h);
-		m.depends << ref;
-	};
+int SBOMContext::CompIdxExt(const String& nm, bool& fresh)
+{
+	if(seen_ext.Find(nm) >= 0) {
+		fresh = false;
+		return ci_ext.Get(nm, -1);
+	}
+	seen_ext.Add(nm);
+	ci_ext.Add(nm, cs.GetCount());
+	fresh = true;
+	return cs.GetCount();
+}
 
-	auto CompIdxExt = [&](const String& nm, bool& fresh) -> int {
-		if(seen_ext.Find(nm) >= 0) {
-			fresh = false;
-			return ci_ext.Get(nm, -1);
+// Canonical bom-ref for an existing name (fragment comps may carry
+// bom_ref != name); unknown names pass through unchanged.
+String SBOMContext::RefOf(const String& nm)
+{
+	int q = ci_ext.Get(nm, -1);
+	return q >= 0 ? cs[q].bom_ref : nm;
+}
+
+int SBOMContext::TierByName(const String& s)
+{
+	for(int i = 0; i < (int)T_COUNT; i++)
+		if(s == sbom_tier[i])
+			return i;
+	return -1;
+}
+
+bool SBOMContext::Tick()
+{
+	if(progress_done >= progress_total)
+		progress_total = progress_done + 1;
+	bool cancel = (*progress_gate)(progress_done, progress_total);
+	progress_done++;
+	return cancel;
+}
+
+// Embedded sbom.json fragment reader
+void SBOMContext::ReadComponent(Value p, int pi)
+{
+	String nm = p["name"];
+	if(nm.IsEmpty())
+		return;
+	bool fresh;
+	CompIdxExt(nm, fresh);
+	if(fresh) {
+		SBOMComponent& m = cs.Add();
+		m.bom_ref = p["bom-ref"];
+		if(!m.bom_ref.GetCount())
+			m.bom_ref = nm;
+		m.name      = nm;
+		m.version   = p["versionInfo"];
+		m.licenses << ~p["licenseConcluded"];
+		m.homepage  = p["homepage"];
+		m.originUrl = p["downloadLocation"];
+		String ty = p["type"];
+		if(ty.GetCount())
+			m.type = ty;
+		int t = TierByName(p["upp:deployment-mode"]);
+		m.external = t >= 0 ? t : T_DYNAMIC_BUNDLED;
+		for(Value r : p["externalRefs"])
+			if(r["referenceType"] == "purl")
+				m.purl = r["referenceLocator"];
+	}
+	int ci = ci_ext.Get(nm, -1);
+	if(ci >= 0 && own_ci[pi] >= 0)
+		AddDependency(cs[own_ci[pi]], cs[ci].bom_ref);
+}
+
+void SBOMContext::ReadCDXComponent(Value p, int pi)
+{
+	String nm = p["name"];
+	if(nm.IsEmpty())
+		return;
+	bool fresh;
+	CompIdxExt(nm, fresh);
+	if(fresh) {
+		SBOMComponent& m = cs.Add();
+		m.bom_ref = p["bom-ref"];
+		if(!m.bom_ref.GetCount())
+			m.bom_ref = nm;
+		m.name    = nm;
+		m.version = p["version"];
+		String ty = p["type"];
+		if(ty.GetCount())
+			m.type = ty;
+		CDXLicenses(p, m);
+		CDXExtRefs(p, m);
+		m.purl = p["purl"];
+		int t = TierByName(CDXProp(p, "upp:deployment-mode"));
+		m.external = t >= 0 ? t : T_DYNAMIC_BUNDLED;
+		cdx_ref_idx.Add(m.bom_ref, cs.GetCount() - 1);
+	}
+	int ci = ci_ext.Get(nm, -1);
+	if(ci >= 0 && own_ci[pi] >= 0)
+		AddDependency(cs[own_ci[pi]], cs[ci].bom_ref);
+}
+
+// components[] (+ one nesting level), then dependencies[] edges last,
+// so refs resolve regardless of declaration order. Unresolved refs
+// stay raw and are dropped at emission unless a later block defines them.
+void SBOMContext::ReadCDXDocument(Value doc, int pi)
+{
+	for(Value c : doc["components"]) {
+		ReadCDXComponent(c, pi);
+		for(Value c2 : c["components"])       // nested sub-components
+			ReadCDXComponent(c2, pi);
+	}
+	// Fragment-local refs first, then workspace packages; -1 = unknown,
+	// raw ref carried and filtered at emission.
+	auto ResolveRef = [&](const String& nm, String& bom_ref) -> int {
+		int ci = cdx_ref_idx.Get(nm, -1);
+		if(ci >= 0) {
+			bom_ref = cs[ci].bom_ref;
+			return ci;
 		}
-		seen_ext.Add(nm);
-		ci_ext.Add(nm, cs.GetCount());
-		fresh = true;
-		return cs.GetCount();
-	};
-	
-	// Edge-ref canonicalizer: a component that already exists may carry a
-	// bom_ref differing from its name (embedded sbom.json fragment). A
-	// component that doesn't exist yet is always created with bom_ref = nm,
-	// so returning nm unchanged is correct for those.
-	auto RefOf = [&](const String& nm) -> String {
-		int q = ci_ext.Get(nm, -1);
-		return q >= 0 ? cs[q].bom_ref : nm;
-	};
-	
-	auto TierByName = [&](const String& s) {
-		for(int i = 0; i < (int)T_COUNT; i++)
-			if(s == sbom_tier[i])
-				return i;
+		for(int k = 0; k < own_ci.GetCount(); k++)
+			if(own_ci[k] >= 0 && cs[own_ci[k]].name == nm) {
+				bom_ref = cs[own_ci[k]].bom_ref;
+				return own_ci[k];
+			}
+		bom_ref = nm;
 		return -1;
 	};
-
-	auto Tick = [&]() -> bool {
-		if(progress_done >= progress_total)
-			progress_total = progress_done + 1;
-		bool cancel = (*progress_gate)(progress_done, progress_total);
-		progress_done++;
-		return cancel;
-	};
-
-	// Embedded sbom.json fragment reader
-	auto ReadComponent = [&](Value p, int pi) {
-		String nm = p["name"];
-		if(nm.IsEmpty())
-			return;
-		bool fresh;
-		CompIdxExt(nm, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.bom_ref = p["bom-ref"];
-			if(!m.bom_ref.GetCount())
-				m.bom_ref = nm;
-			m.name      = nm;
-			m.version   = p["versionInfo"];
-			m.licenses << ~p["licenseConcluded"];
-			m.homepage  = p["homepage"];
-			m.originUrl = p["downloadLocation"];
-			String ty = p["type"];
-			if(ty.GetCount())
-				m.type = ty;
-			int t = TierByName(p["upp:deployment-mode"]);
-			m.external = t >= 0 ? t : T_DYNAMIC_BUNDLED;
-			for(Value r : p["externalRefs"])
-				if(r["referenceType"] == "purl")
-					m.purl = r["referenceLocator"];
+	for(Value d : doc["dependencies"]) {
+		String from_ref;
+		int from = ResolveRef(String(d["ref"]), from_ref);
+		if(from < 0)
+			continue;                         // source must exist to own an edge
+		for(Value t : d["dependsOn"]) {
+			String to_ref;
+			int ti = ResolveRef(String(t), to_ref);
+			if(to_ref != from_ref)
+				AddDependency(cs[from], to_ref);
 		}
-		int ci = ci_ext.Get(nm, -1);
-		if(ci >= 0 && own_ci[pi] >= 0)
-			AddDependency(cs[own_ci[pi]], cs[ci].bom_ref);
-	};
+	}
+}
 
-	// ------------------------------------------------------------------------
-	// Embedded sbom.json reader — full CycloneDX document variant.
-	//
-	// Recognized by the presence of a root "components" array:
-	//   { "bomFormat": "CycloneDX", "components": [ ... ], "dependencies": [...] }
-	// ReadComponent above remains the reader for the SPDX-ish fragment
-	// shape (bare component object / array of them) and is untouched.
-	// ------------------------------------------------------------------------
-
-	// CycloneDX carries custom hints as properties[{name, value}]
-	auto CDXProp = [](Value c, const char *key) -> String {
-		for(Value p : c["properties"])
-			if(p["name"] == key)
-				return p["value"];
+// Memoized owner resolve; empty on win_target (host FS ≠ target FS).
+String SBOMContext::GetResolvedOwner(const String& base)
+{
+	if(win_target)
 		return String();
-	};
 
-	// licenses[] entries: {expression:...} or {license:{id:...}|{name:...}}
-	auto CDXLicenses = [](Value c, SBOMComponent& m) {
-		for(Value l : c["licenses"]) {
-			String s = l["expression"];
-			if(!s.GetCount()) s = l["license"]["id"];
-			if(!s.GetCount()) s = l["license"]["name"];
-			if(s.GetCount())
-				m.licenses << s;
-		}
-	};
+	int q = file_owner_memo.Find(base);
+	if(q >= 0)
+		return file_owner_memo[q];
 
-	// externalReferences[] -> homepage / originUrl / sourceDistributions.
-	// Hash format is normalized to the (url, alg, checksum) tuple shape
-	// used everywhere else in this file; alg passes through as written
-	// ("SHA-1", "SHA-256", ...). First hash entry of a ref wins, matching
-	// the vcpkg SPDX reader's attitude: one digest is enough.
-	auto CDXExtRefs = [](Value c, SBOMComponent& m) {
-		for(Value r : c["externalReferences"]) {
-			String ty  = r["type"];
-			String url = r["url"];
-			if(!url.GetCount())
-				continue;
-			if(ty == "website") {
-				if(!m.homepage.GetCount())
-					m.homepage = url;
-			}
-			else if(ty == "distribution" || ty == "vcs") {
-				if(!m.originUrl.GetCount())
-					m.originUrl = url;
-			}
-			else if(ty == "source-distribution") {
-				String alg, sum;
-				for(Value h : r["hashes"]) {
-					String a = h["alg"], v = h["content"];
-					if(a.GetCount() && v.GetCount()) { alg = a; sum = v; break; }
-				}
-				m.sourceDistributions << MakeTuple<String, String, String>(url, alg, sum);
-			}
-		}
-	};
+	String file = FindSoPath(base);
+	String realpath;
+	int path_idx = candidate_files.Find(file);
+	if(path_idx < 0) {
+		realpath = RealFile(file);
+		candidate_files.Add(file);
+		resolved_file_to_base.Add(realpath);
+	} else {
+		realpath = resolved_file_to_base[path_idx];
+	}
 
-	// bom-ref -> cs index, for edges declared in the document's dependencies[]
-	VectorMap<String, int> cdx_ref_idx;
+	String owner;
+#ifdef PLATFORM_POSIX
+	if(IsRPM() || IsDPKG())
+		owner = OwnerOfFileFast(realpath);
+#endif
+	if(!owner.GetCount())
+		owner = OwnerOfFile(realpath);   // host-only fallback; empty on Win32
 
-	auto ReadCDXComponent = [&](Value p, int pi) {
-		String nm = p["name"];
-		if(nm.IsEmpty())
-			return;
-		bool fresh;
-		CompIdxExt(nm, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.bom_ref = p["bom-ref"];
-			if(!m.bom_ref.GetCount())
-				m.bom_ref = nm;
-			m.name    = nm;
-			m.version = p["version"];
-			String ty = p["type"];
-			if(ty.GetCount())
-				m.type = ty;
-			CDXLicenses(p, m);
-			CDXExtRefs(p, m);
-			m.purl = p["purl"];
-			int t = TierByName(CDXProp(p, "upp:deployment-mode"));
-			m.external = t >= 0 ? t : T_DYNAMIC_BUNDLED;
-			cdx_ref_idx.Add(m.bom_ref, cs.GetCount() - 1);
-		}
-		int ci = ci_ext.Get(nm, -1);
-		if(ci >= 0 && own_ci[pi] >= 0)
-			AddDependency(cs[own_ci[pi]], cs[ci].bom_ref);
-	};
+	file_owner_memo.Add(base, owner);
+	return owner;
+}
 
-	// Walk components[] (plus any nested components[], legal in CycloneDX),
-	// then apply dependencies[] edges by bom-ref. Edges run last so refs
-	// resolve regardless of declaration order; unknown refs are ignored —
-	// the graph stays closed.
-	auto ReadCDXDocument = [&](Value doc, int pi) {
-		for(Value c : doc["components"]) {
-			ReadCDXComponent(c, pi);
-			for(Value c2 : c["components"])       // nested sub-components
-				ReadCDXComponent(c2, pi);
-		}
-		for(Value d : doc["dependencies"]) {
-			int from = cdx_ref_idx.Get(String(d["ref"]), -1);
-			if(from < 0)
-				continue;
-			for(Value t : d["dependsOn"]) {
-				int to = cdx_ref_idx.Get(String(t), -1);
-				if(to >= 0 && to != from)
-					AddDependency(cs[from], cs[to].bom_ref);
-			}
-		}
-	};
-
-	// Step 2 — per-package gather (git log batched via GitResolveCommit)
+// Stage 2 — one SBOMComponent per workspace package: git identity,
+// uses edges, embedded sbom.json fragments, and decl/external-dependency
+// collection. Returns false on cancel.
+bool SBOMContext::GatherOwnPackages()
+{
 	progress_done = 0;
 	progress_total = wspc.GetCount();
 	for(int i = 0; i < wspc.GetCount(); i++) {
-		if(Tick()) {
-			cs.Clear();
-			return cs;
-		}
+		if(Tick())
+			return false;
 		const Package& pk = wspc.GetPackage(i);
 		String n = wspc[i];
 		{
@@ -1697,8 +1549,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 				AddDependency(m, PkgName(u.text));
 		}
 
-		// Effective WHEN keys: host/manager keys + this package's resolved
-		// config (carries main-config selections like GUI X11).
+		// Effective WHEN keys: host/manager keys + this package's resolved config.
 		Index<String> keyset;
 		for(const String& k : dep_keys)
 			keyset.FindAdd(k);
@@ -1708,7 +1559,7 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 			cfg = mk.PackageConfig(wspc, i, bm, mk.mainconfigparam, host, builder);
 		for(int ci = 0; ci < cfg.GetCount(); ci++)
 			keyset.FindAdd(cfg[ci]);
-	
+
 		for(String fn : pk.file) {
 			String file = SourcePath(n, fn);
 			String name = GetFileName(file);
@@ -1736,16 +1587,16 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 			GatherNames(pk.static_library, DECL_STATIC_LIBRARY);
 			GatherNames(pk.dynamic_library, DECL_DYNAMIC_LIBRARY);
 			GatherNames(pk.library, DECL_LIBRARY);
-	
+
 			for(String mod : Split(Gather(pk.pkg_config, cfg.GetKeys()), ' '))
 				for(String s : Split(builder.EvalCmdX("pkg-config --libs " + mod), CharFilterWhitespace))
 					if(s.TrimStart("-l") && s.GetCount())
 						decls.Add(Decl(DECL_LIBRARY, s, i));
 		}
-	
+
 		Vector<String> eff_keys = keyset.PickKeys();
 		for(auto s : RequiredExternalDependenciesInfo(pk, eff_keys)) {
-	
+
 			String nm = s.name;
 			int q = nm.Find('|');
 			if(q >= 0) {
@@ -1777,55 +1628,17 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 				override_licenses.GetAdd(nm) = s.license;
 		}
 	}
+	return true;
+}
 
-	progress_total = progress_done + decls.GetCount();
-
-#ifdef PLATFORM_POSIX
-	if(!win_target && (IsRPM() || IsPACMAN())) {
-		(void)FileOwnerDB();  // Force-populate RPM/PACMAN ownership map before step 3 uses it
-	}
-#endif
-
-	// Memoized resolve — step 3 and 4 share results.
-	// Host ownership describes the *host*, not the target. For a foreign
-	// target, ldconfig/readlink/dpkg-S answer about the wrong machine.
-	auto GetResolvedOwner = [&](const String& base) -> String {
-		if(win_target)
-			return String();
-	
-		int q = file_owner_memo.Find(base);
-		if(q >= 0)
-			return file_owner_memo[q];
-
-		String file = FindSoPath(base);
-		String realpath;
-		int path_idx = candidate_files.Find(file);
-		if(path_idx < 0) {
-			realpath = RealFile(file);
-			candidate_files.Add(file);
-			resolved_file_to_base.Add(realpath);
-		} else {
-			realpath = resolved_file_to_base[path_idx];
-		}
-
-		String owner;
-#ifdef PLATFORM_POSIX
-		if(IsRPM() || IsDPKG())
-			owner = OwnerOfFileFast(realpath);
-#endif
-		if(!owner.GetCount())
-			owner = OwnerOfFile(realpath);   // host-only fallback; empty on Win32
-
-		file_owner_memo.Add(base, owner);
-		return owner;
-	};
-
-	// Step 3 — resolution + tier assignment
+// Stage 3 — resolve collected decls: owner lookup, tier assignment,
+// component creation + metadata fill, edges from the declaring package.
+// Returns false on cancel.
+bool SBOMContext::ResolveDeclarations()
+{
 	for(const Decl& d : decls) {
-		if(Tick()) {
-			cs.Clear();
-			return cs;
-		}
+		if(Tick())
+			return false;
 		int tier;
 		String nm = d.name;
 		
@@ -1891,429 +1704,434 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 		if(own_ci[d.pk] >= 0)
 			AddDependency(cs[own_ci[d.pk]], RefOf(nm));
 	}
+	return true;
+}
 
-	// Windows vcpkg transitive expansion
-	if(win_target) {
-		Index<String> vnames;
-		for(const Decl& d : decls)
-			if(d.decl == DECL_EXTERNAL_DEPENDENCY)
-				vnames.FindAdd(d.name);
-		progress_total = progress_done + vnames.GetCount();
-		for(int i = 0; i < vnames.GetCount(); i++) {
-			if(Tick()) {
-				cs.Clear();
-				return cs;
+// Stage 4 — win_target only: vcpkg transitive expansion. Fills port
+// metadata, expands depend-info closure (children inherit parent tier),
+// harvests source distributions, resolves pedigree. No-op when !win_target.
+// Returns false on cancel.
+bool SBOMContext::ExpandWinVcpkg()
+{
+	if(!win_target)
+		return true;
+
+	Index<String> vnames;
+	for(const Decl& d : decls)
+		if(d.decl == DECL_EXTERNAL_DEPENDENCY)
+			vnames.FindAdd(d.name);
+	progress_total = progress_done + vnames.GetCount();
+	for(int i = 0; i < vnames.GetCount(); i++) {
+		if(Tick())
+			return false;
+		String name = vnames[i];
+		
+		Value spdx = ParseJSON(LoadFile(
+			GetFileFolder(VcpkgExe()) + "/installed/" + triplet + "/share/" + name + "/vcpkg.spdx.json"));
+		for(Value p : spdx["packages"])
+			if(p["SPDXID"] == "SPDXRef-port") {
+				int q = ci_ext.Get(name, -1);
+				if(q < 0)
+					break;
+				SBOMComponent& m = cs[q];
+				int parent_tier = m.external;   // hoisted: m dangles after cs.Add()
+				m.version = p["versionInfo"];
+				String lic = p["licenseConcluded"];
+				if(!IsEmpty(lic)) {
+					m.licenses.Clear();
+					m.licenses << ~lic;
+				}
+				m.homepage = p["homepage"];
+				m.originUrl = p["downloadLocation"];
+				for(Value r : p["externalRefs"])
+					if(r["referenceType"] == "purl")
+						m.purl = r["referenceLocator"];
+				for(String dep : Split(Split(Split(Sys(VcpkgExe() + " depend-info " + name),
+												CharFilterCrLf).Top(), ':').Top(), ',')) {
+					dep = TrimBoth(dep);
+					if(dep.GetCount() && !dep.StartsWith("vcpkg-")) {
+						bool fresh;
+						CompIdxExt(dep, fresh);
+						if(fresh) {
+							SBOMComponent& mc = cs.Add();
+							mc.bom_ref = mc.name = dep;
+							mc.external = parent_tier;      // FIX: was m.external (stale after cs.Add())
+							VcpkgFillFromInstalledList(mc, dep);
+						}
+						int fq = ci_ext.Get(name, -1);
+						if(fq >= 0)
+							AddDependency(cs[fq], dep);
+						if(vnames.Find(dep) < 0) {
+							vnames.Add(dep);
+							progress_total++;
+						}
+					}
+				}
+				for(Value p2 : spdx["packages"]) {
+					String id = p2["SPDXID"];
+					if(id.StartsWith("SPDXRef-resource-")) {
+						String url = p2["downloadLocation"];
+						if(!IsEmpty(url) && url != "NONE")
+							for(Value ch : p2["checksums"])
+								cs[q].sourceDistributions
+								<< MakeTuple<String, String, String>(~url, ~ch["algorithm"], ~ch["checksumValue"]);
+					}
+				}
+				// Pedigree anchor (runs after the resource loop).
+				{
+					String viaTag;
+					String psha = VcpkgPedigreeCommit(m, viaTag);
+					if(psha.GetCount()) {
+						m.pedigreeCommits << psha;
+						if(viaTag.GetCount())
+							m.pedigreeNotes =
+								"Upstream source state resolved from tag '" + viaTag
+								+ "' via git ls-remote at SBOM generation time";
+						else
+							m.pedigreeNotes =
+								"Upstream source state declared by commit-pinned source distribution";
+						String repoPath, ref;
+						for(const auto& sd : m.sourceDistributions)
+							if(ParseGitRefURL(sd.a, repoPath, ref) &&
+							   !IsPortsTreeRef(repoPath)) {
+								m.pedigreeRepoUrl = "https://" + repoPath;
+								break;
+							}
+					}
+				}
+				break;
 			}
-			String name = vnames[i];
-			
-			Value spdx = ParseJSON(LoadFile(
-				GetFileFolder(VcpkgExe()) + "/installed/" + triplet + "/share/" + name + "/vcpkg.spdx.json"));
-			for(Value p : spdx["packages"])
-				if(p["SPDXID"] == "SPDXRef-port") {
-					int q = ci_ext.Get(name, -1);
-					if(q < 0)
+	}
+	return true;
+}
+
+// Stage 5a — win_target && msvc only. /MT embeds CRT+UCRT (builder-resolved
+// crt_dyn bit, no flag re-parsing); /MD leaves them as OS-provided imports.
+// Returns true (never cancels; no Tick sites).
+bool SBOMContext::AddMsvcCrt()
+{
+	if(!(win_target && msvc))
+		return true;
+
+	bool crt_dyn = (link_mode == LINK_DYNAMIC) || md;
+	String crt_version = MsvcCrtVersion();
+	String sdk_ver     = WindowsSdkVersion();
+
+	static const char *VCRUNTIME_REF = "com.microsoft.vcruntime";
+	static const char *UCRT_REF      = "com.microsoft.ucrt";
+
+	bool fresh;
+	CompIdxExt(VCRUNTIME_REF, fresh);
+	if(fresh) {
+		SBOMComponent& r = cs.Add();
+		r.type     = "library";
+		r.bom_ref  = VCRUNTIME_REF;
+		r.name     = crt_dyn ? "Microsoft Visual C++ Redistributable (dynamic)"
+		                    : "Microsoft Visual C++ Runtime (statically linked)";
+		r.version  = crt_version;
+		r.external = crt_dyn ? T_DYNAMIC_PLATFORM : T_STATIC_THIRD_PARTY;
+	}
+	if(own_ci[0] >= 0)
+		AddDependency(cs[own_ci[0]], VCRUNTIME_REF);
+
+	// Static UCRT slice only when /MT embeds it; version = SDK snapshot.
+	if(!crt_dyn) {
+		CompIdxExt(UCRT_REF, fresh);
+		if(fresh) {
+			SBOMComponent& u = cs.Add();
+			u.type     = "library";
+			u.bom_ref  = UCRT_REF;
+			u.name     = "Universal CRT (statically linked)";
+			u.version  = sdk_ver;
+			u.external = T_STATIC_THIRD_PARTY;
+		}
+		if(own_ci[0] >= 0)
+			AddDependency(cs[own_ci[0]], UCRT_REF);
+	}
+	static const char *OS_REF_M = "com.microsoft.windows";
+	int rq = ci_ext.Get(VCRUNTIME_REF, -1);
+	if(rq >= 0)
+		AddDependency(cs[rq], OS_REF_M);
+	if(!crt_dyn) {
+		int uq = ci_ext.Get(UCRT_REF, -1);
+		if(uq >= 0)
+			AddDependency(cs[uq], OS_REF_M);
+	}
+	return true;
+}
+
+// llvm-mingw SBOM (Toolchain). Sibling of the MSVC block, deliberately
+// NOT an else: libclang.dll ships from the installed llvm-mingw even in
+// MSC-built IDEs. Metadata: bin/clang/sbom/sbom.cdx.json (native) or
+// /opt/llvm-mingw/sbom/sbom.cdx.json (cross). Two core refs only
+// (LLVM and mingw-w64 halves are independently versioned/CVE-tracked),
+// auxiliaries ignored; absent file => no components. Tier decided here:
+// static-third-party when the CLANG method linked these runtimes in,
+// dynamic-bundled for DLL contributions (e.g. libclang.dll in MSC).
+bool SBOMContext::AddLlvmMingwToolchain()
+{
+	if(!win_target)
+		return true;
+
+	// The core refs are also what ide/clang's WIN32.sbom.json declares.
+	static const char *CORE_REFS[] = {
+		"org.llvm.llvm-project",
+		"org.mingw.w64",
+	};
+
+#ifdef PLATFORM_WIN32
+	String sbom_path = GetExeDirFile("bin/clang/sbom/sbom.cdx.json");
+#else
+	String sbom_path = "/opt/llvm-mingw/sbom/sbom.cdx.json";
+#endif
+	Value sbom = ParseJSON(LoadFile(sbom_path));
+	bool have_sbom = sbom["components"].Is<ValueArray>();
+
+	bool trigger = clang;
+	if(!trigger && have_sbom)
+		for(SBOMComponent& c : cs)
+			for(const String& dep : c.depends)
+				for(const char *ref : CORE_REFS)
+					if(dep == ref) {
+						trigger = true;
 						break;
-					SBOMComponent& m = cs[q];
-					int parent_tier = m.external;   // FIX: hoist before the dep loop — m may
-													// dangle once cs.Add() runs below
-					m.version = p["versionInfo"];
-					String lic = p["licenseConcluded"];
-					if(!IsEmpty(lic)) {
-						m.licenses.Clear();
-						m.licenses << ~lic;
 					}
-					m.homepage = p["homepage"];
-					m.originUrl = p["downloadLocation"];
-					for(Value r : p["externalRefs"])
-						if(r["referenceType"] == "purl")
-							m.purl = r["referenceLocator"];
-					for(String dep : Split(Split(Split(Sys(VcpkgExe() + " depend-info " + name),
-													CharFilterCrLf).Top(), ':').Top(), ',')) {
-						dep = TrimBoth(dep);
-						if(dep.GetCount() && !dep.StartsWith("vcpkg-")) {
-							bool fresh;
-							CompIdxExt(dep, fresh);
-							if(fresh) {
-								SBOMComponent& mc = cs.Add();
-								mc.bom_ref = mc.name = dep;
-								mc.external = parent_tier;      // FIX: was m.external (stale after cs.Add())
-								VcpkgFillFromInstalledList(mc, dep);
-							}
-							int fq = ci_ext.Get(name, -1);
-							if(fq >= 0)
-								AddDependency(cs[fq], dep);
-							if(vnames.Find(dep) < 0) {
-								vnames.Add(dep);
-								progress_total++;
-							}
-						}
-					}
-					for(Value p2 : spdx["packages"]) {
-						String id = p2["SPDXID"];
-						if(id.StartsWith("SPDXRef-resource-")) {
-							String url = p2["downloadLocation"];
-							if(!IsEmpty(url) && url != "NONE")
-								for(Value ch : p2["checksums"])
-									cs[q].sourceDistributions
-									<< MakeTuple<String, String, String>(~url, ~ch["algorithm"], ~ch["checksumValue"]);
-						}
-					}
-					// Pedigree anchor: resolve the upstream source state this
-					// port's built artifact corresponds to. Spec-sanctioned
-					// provenance (CycloneDX pedigree) — the pkg:vcpkg purl
-					// stays untouched. Runs AFTER the resource loop so the
-					// source-distributions are already harvested.
-					{
-						String viaTag;
-						String psha = VcpkgPedigreeCommit(m, viaTag);
-						if(psha.GetCount()) {
-							m.pedigreeCommits << psha;
-							if(viaTag.GetCount())
-								m.pedigreeNotes =
-									"Upstream source state resolved from tag '" + viaTag
-									+ "' via git ls-remote at SBOM generation time";
-							else
-								m.pedigreeNotes =
-									"Upstream source state declared by commit-pinned source distribution";
-							String repoPath, ref;
-							for(const auto& sd : m.sourceDistributions)
-								if(ParseGitRefURL(sd.a, repoPath, ref) &&
-								   !IsPortsTreeRef(repoPath)) {
-									m.pedigreeRepoUrl = "https://" + repoPath;
-									break;
-								}
-						}
-					}
+
+	if(have_sbom && trigger) {
+		int tier = clang ? T_STATIC_THIRD_PARTY : T_DYNAMIC_BUNDLED;
+		for(Value entry : sbom["components"]) {
+			String br = entry["bom-ref"];
+			bool core = false;
+			for(const char *ref : CORE_REFS)
+				if(br == ref) {
+					core = true;
 					break;
 				}
-		}
-	}
-
-	// MSVC toolchain: /MT (default here) links the VC toolset CRT *and* the
-	// static UCRT (libucrt.lib, owned by the Windows SDK) into the binary.
-	// /MD leaves both as imports: the UCRT is OS-shipped since Windows 10,
-	// the vcruntime side comes from the VC++ redistributable.
-	// crt_dyn is the builder-resolved truth: one bit, no flag re-parsing.
-	if(win_target && msvc) {
-		bool crt_dyn = (link_mode == LINK_DYNAMIC) || md;
-		String crt_version = MsvcCrtVersion();
-		String sdk_ver     = WindowsSdkVersion();
-
-		static const char *VCRUNTIME_REF = "com.microsoft.vcruntime";
-		static const char *UCRT_REF      = "com.microsoft.ucrt";
-
-		bool fresh;
-		CompIdxExt(VCRUNTIME_REF, fresh);
-		if(fresh) {
-			SBOMComponent& r = cs.Add();
-			r.type     = "library";
-			r.bom_ref  = VCRUNTIME_REF;
-			r.name     = crt_dyn ? "Microsoft Visual C++ Redistributable (dynamic)"
-			                    : "Microsoft Visual C++ Runtime (statically linked)";
-			r.version  = crt_version;
-			r.external = crt_dyn ? T_DYNAMIC_PLATFORM : T_STATIC_THIRD_PARTY;
-		}
-		if(own_ci[0] >= 0)
-			AddDependency(cs[own_ci[0]], VCRUNTIME_REF);
-
-		// Static UCRT slice — only when /MT actually embeds it.
-		// Version is the SDK/UCRT snapshot it was built from; that is
-		// what identifies the code inside the binary, not the toolset.
-		if(!crt_dyn) {
-			CompIdxExt(UCRT_REF, fresh);
+			if(!core)
+				continue;       // distribution auxiliaries: not consumed here
+			String nm = entry["name"];
+			bool fresh;
+			CompIdxExt(nm, fresh);      // no ReadCDXComponent: no main-app edge here
 			if(fresh) {
-				SBOMComponent& u = cs.Add();
-				u.type     = "library";
-				u.bom_ref  = UCRT_REF;
-				u.name     = "Universal CRT (statically linked)";
-				u.version  = sdk_ver;
-				u.external = T_STATIC_THIRD_PARTY;
+				SBOMComponent& m = cs.Add();
+				m.bom_ref = br;
+				if(!m.bom_ref.GetCount())
+					m.bom_ref = nm;
+				m.name    = nm;
+				m.version = entry["version"];
+				String ty = entry["type"];
+				if(ty.GetCount())
+					m.type = ty;
+				CDXLicenses(entry, m);
+				CDXExtRefs(entry, m);
+				m.purl = entry["purl"];
+				m.external = tier;
+				cdx_ref_idx.Add(m.bom_ref, cs.GetCount() - 1);
 			}
-			if(own_ci[0] >= 0)
-				AddDependency(cs[own_ci[0]], UCRT_REF);
-		}
-		// Dynamic case: UCRT is inside com.microsoft.windows (ucrtbase.dll),
-		// nothing to add. Windows SDK never appears as a component or edge —
-		// it is build provenance (property above), never shipped payload.
-		
-		// CRT slices resolve against OS-provided libraries: in /MD,
-		// vcruntime140.dll itself imports the UCRT api sets (forwards into
-		// ucrtbase.dll); under /MT the statically linked CRT and UCRT slices
-		// still call kernel32/ntdll directly. Truthful in both modes, and it
-		// gives downstream tooling a closed-form reason the OS node is in
-		// the closure — no phantom com.microsoft.ucrt component, no
-		// version claim on an OS-serviced DLL.
-		static const char *OS_REF_M = "com.microsoft.windows";
-		int rq = ci_ext.Get(VCRUNTIME_REF, -1);
-		if(rq >= 0)
-			AddDependency(cs[rq], OS_REF_M);
-		if(!crt_dyn) {
-			int uq = ci_ext.Get(UCRT_REF, -1);
-			if(uq >= 0)
-				AddDependency(cs[uq], OS_REF_M);
+			int ci = ci_ext.Get(nm, -1);
+			if(ci < 0)
+				continue;
+			// CDXExtRefs folds vcs into originUrl; restore vcs/distribution split.
+			for(Value r : entry["externalReferences"]) {
+				String ty = r["type"], url = r["url"];
+				if(ty == "vcs")
+					cs[ci].vcsUrl = url;
+				else if(ty == "distribution")
+					cs[ci].originUrl = url;
+			}
+			if(clang && own_ci[0] >= 0)
+				AddDependency(cs[own_ci[0]], cs[ci].bom_ref);
+			// CRT calls ucrtbase; libunwind unwinds through ntdll.
+			AddDependency(cs[ci], "com.microsoft.windows");
 		}
 	}
-	// llvm-mingw is two independently versioned, independently CVE-tracked
-	// halves: LLVM/clang (compiler, compiler-rt, libc++, libunwind) and the
-	// mingw-w64 runtime (CRT). Collapsing them loses real signal, so both are
-	// emitted. No object/archive-member enumeration — nothing below component
-	// level is separately monitorable or updatable.
-	else if(win_target && clang) {
-		static const char *LLVM_REF  = "org.llvm.runtimes";
-		static const char *MINGW_REF = "org.mingw.w64-crt";
+	return true;
+}
 
-		bool fresh;
-		CompIdxExt(LLVM_REF, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.type     = "library";
-			m.bom_ref  = LLVM_REF;
-			m.name     = "LLVM runtimes";
-			m.version  = ClangVersion();
-			m.licenses << "Apache-2.0 WITH LLVM-exception";
-			m.external = T_STATIC_THIRD_PARTY;
-			m.homepage = "https://github.com/mstorsjo/llvm-mingw";
-			m.originUrl = "https://github.com/mstorsjo/llvm-mingw";
-			m.vcsUrl = "https://github.com/llvm/llvm-project";
-			// The runtimes' source lives in llvm-project, not the
-			// llvm-mingw aggregate: vcs points there, homepage/distribution
-			// stay on the aggregate (the obtainable artifact).
-			// purl @version is the real tag (llvmorg-...), intentionally
-			// not mirroring the human version — the machine pin. No
-			// subpath: the aggregate spans libcxx/libcxxabi/libunwind/
-			// compiler-rt; the tag pins the whole repo state.
-			// Resolve the tag to its commit once; refs/tags archives float
-			// on tag retarget, so they are the offline-resolution fallback.
-			// No hash slots: a commit id is an identifier, not a digest.
-			String srcUrl = "https://github.com/llvm/llvm-project";
-			String vstring = "llvmorg-" + m.version;
-			String sha;
-			if(m.version.GetCount()){
-				sha = GitTagCommit(srcUrl, vstring);
-				m.purl = "pkg:github/llvm/llvm-project@" + (sha.GetCount() ? sha : vstring);
-			}
-			String archive = sha.GetCount()
-				? srcUrl + "/archive/" + sha + ".zip"
-				: srcUrl + "/archive/refs/tags/" + vstring + ".zip";
-			m.sourceDistributions << Tuple<String, String, String>(archive, String(), String());
-		}
-		if(own_ci[0] >= 0)
-			AddDependency(cs[own_ci[0]], LLVM_REF);
+// Stage 5c — win_target only. The OS node; emitted last so earlier OS edges
+// land on it. Returns true (never cancels).
+bool SBOMContext::AddWindowsPlatformNode()
+{
+	if(!win_target)
+		return true;
 
-		CompIdxExt(MINGW_REF, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.type     = "library";
-			m.bom_ref  = MINGW_REF;
-			m.name     = "mingw-w64 C runtime";
-			m.version  = MingwCrtVersion();
-			m.licenses << "ZPL-2.1";
-			m.external = T_STATIC_THIRD_PARTY;
-			m.homepage = "https://github.com/mstorsjo/llvm-mingw";
-			m.originUrl = "https://github.com/mstorsjo/llvm-mingw";
-			m.vcsUrl = "https://github.com/mingw-w64/mingw-w64";
-			// Component == repo: github purl with the real v-tag, the one
-			// case where owner/repo/version all resolve natively.
-			String srcUrl = "https://github.com/mingw-w64/mingw-w64";
-			String vstring = "v" + m.version;
-			String sha;
-			if(m.version.GetCount()){
-				sha = GitTagCommit(srcUrl, vstring);
-				m.purl = "pkg:github/mingw-w64/mingw-w64@" + (sha.GetCount() ? sha : vstring);
-			}
-			String archive = sha.GetCount()
-				? srcUrl + "/archive/" + sha + ".zip"
-				: srcUrl + "/archive/refs/tags/" + vstring + ".zip";
-			m.sourceDistributions << Tuple<String, String, String>(archive, String(), String());
-		}
-		if(own_ci[0] >= 0)
-			AddDependency(cs[own_ci[0]], MINGW_REF);
-					
-		// mingw-w64 CRT links against ucrtbase.dll; the LLVM aggregate's
-		// libc++ calls the UCRT and libunwind unwinds through ntdll
-		// (RtlUnwind). Both resolve inside the OS node, so the known
-		// llvm-mingw UCRT dependency is expressed as an edge rather than
-		// as a component we cannot version honestly.
-		static const char *OS_REF_L = "com.microsoft.windows";
-		int lq = ci_ext.Get(LLVM_REF, -1);
-		if(lq >= 0)
-			AddDependency(cs[lq], OS_REF_L);
-		int mq = ci_ext.Get(MINGW_REF, -1);
-		if(mq >= 0)
-			AddDependency(cs[mq], OS_REF_L);
+	static const char *OS_REF = "com.microsoft.windows";
+	bool fresh;
+	CompIdxExt(OS_REF, fresh);
+	if(fresh) {
+		SBOMComponent& m = cs.Add();
+		m.type     = "operating-system";
+		m.bom_ref  = OS_REF;
+		m.name     = "Microsoft Windows";
+		m.external = T_DYNAMIC_PLATFORM;
 	}
-	
-	// Platform component — emitted last, after the CRT/toolchain block.
-	// The OS node closes the graph: everything above it is either shipped
-	// payload or a component that resolves into it. Edges targeting
-	// com.microsoft.windows were already recorded by the CRT blocks above.
-	if(win_target) {
-		static const char *OS_REF = "com.microsoft.windows";
-		bool fresh;
-		CompIdxExt(OS_REF, fresh);
-		if(fresh) {
-			SBOMComponent& m = cs.Add();
-			m.type     = "operating-system";
-			m.bom_ref  = OS_REF;
-			m.name     = "Microsoft Windows";
-			m.external = T_DYNAMIC_PLATFORM;
-		}
-		if(own_ci[0] >= 0)
-			AddDependency(cs[own_ci[0]], OS_REF);
-	}
-	
+	if(own_ci[0] >= 0)
+		AddDependency(cs[own_ci[0]], OS_REF);
+	return true;
+}
+
 #ifdef PLATFORM_POSIX
-	if(!win_target) {
-		// Step 4 — T4: NEEDED closure (BFS, batched per round)
-		Vector<String> queue;               // loader file paths
-		Vector<String> qfrom;               // owning package of each file
-		Index<String>   discovered;         // enqueued-or-walked: each file enters exactly once
+bool SBOMContext::ClosePosixNeeded()
+{
+	if(win_target)
+		return true;
 
-		for(const Decl& d : decls) {
-			if(d.decl == DECL_EXTERNAL_DEPENDENCY) continue;
-			String ext = ToLower(GetFileExt(d.name));
-			bool dynq = ext == ".so" || ext == ".dll"
-					|| d.decl == DECL_DYNAMIC_LIBRARY
-					|| d.decl == DECL_LIBRARY && link_mode == LINK_DYNAMIC;
-			if(!dynq) continue;
-			String owner = GetResolvedOwner(d.name);
-			if(!owner.GetCount()) continue;
-			String file = FindSoPath(d.name);
-			if(file.IsEmpty()) continue;
-			int ri = candidate_files.Find(file);	// filled by GetResolvedOwner above
-			String rfile = ri >= 0 ? resolved_file_to_base[ri] : RealFile(file);
-			if(discovered.Find(rfile) < 0) {		// key on realpath, like step 4's transitive enqueue
-				discovered.Add(rfile);
-				queue.Add(rfile);
-				qfrom.Add(owner);
+	// NEEDED closure: BFS, batched per round (readelf -d + readlink -f).
+	Vector<String> queue;               // loader file paths
+	Vector<String> qfrom;               // owning package of each file
+	Index<String>   discovered;         // enqueued-or-walked: each file enters exactly once
+
+	for(const Decl& d : decls) {
+		if(d.decl == DECL_EXTERNAL_DEPENDENCY) continue;
+		String ext = ToLower(GetFileExt(d.name));
+		bool dynq = ext == ".so" || ext == ".dll"
+				|| d.decl == DECL_DYNAMIC_LIBRARY
+				|| d.decl == DECL_LIBRARY && link_mode == LINK_DYNAMIC;
+		if(!dynq) continue;
+		String owner = GetResolvedOwner(d.name);
+		if(!owner.GetCount()) continue;
+		String file = FindSoPath(d.name);
+		if(file.IsEmpty()) continue;
+		int ri = candidate_files.Find(file);	// filled by GetResolvedOwner above
+		String rfile = ri >= 0 ? resolved_file_to_base[ri] : RealFile(file);
+		if(discovered.Find(rfile) < 0) {		// key on realpath, like step 4's transitive enqueue
+			discovered.Add(rfile);
+			queue.Add(rfile);
+			qfrom.Add(owner);
+		}
+	}
+
+	int head = 0;
+	while(head < queue.GetCount()) {
+		if(Tick()) return false;
+		int round_end = queue.GetCount();
+
+		Vector<String> round;            // the new frontier
+		for(int i = head; i < round_end; i++)
+			round.Add(queue[i]);
+
+		Vector<Vector<String>> needed = BatchReadelfNeeded(round);
+
+		// One readlink -f for the whole round. Pre-trim is required:
+		// without it the line count is args+1, the guard fails, and
+		// every transitive loses its owner.
+		Index<String> rawfiles;
+		for(const Vector<String>& ns : needed)
+			for(const String& sn : ns)
+				rawfiles.FindAdd(FindSonameFile(sn));   // may be empty
+
+		VectorMap<String, String> real_of;
+		{
+			Vector<String> args;
+			for(const String& p : rawfiles)
+				if(p.GetCount())
+					args.Add(p);
+			if(args.GetCount()) {
+				String out = TrimBoth(Sys("readlink -f \"" + Join(args, "\" \"") + "\""));
+				Vector<String> lines = Split(out, '\n', false);
+				if(lines.GetCount() == args.GetCount())
+					for(int i = 0; i < args.GetCount(); i++)
+						real_of.Add(args[i], TrimBoth(lines[i]));
 			}
 		}
 
-		int head = 0;
-		while(head < queue.GetCount()) {
-			if(Tick()) { cs.Clear(); return cs; }
-			int round_end = queue.GetCount();
+		// Attribute the round's edges and enqueue the newly discovered files.
+		for(int i = 0; i < round.GetCount(); i++) {
+			String from = qfrom[head + i];
+			for(const String& sn : needed[i]) {
+				String rawfile = FindSonameFile(sn);
+				String nfile = real_of.Get(rawfile, String());
+				if(!nfile.GetCount()) nfile = rawfile;
 
-			Vector<String> round;            // the new frontier
-			for(int i = head; i < round_end; i++)
-				round.Add(queue[i]);
+				String owner = nfile.GetCount() ? OwnerOfFileFast(nfile) : String();
+				if(owner.IsEmpty())
+					owner = SonameOwnerDB().Get(sn, String());   // RPM provides + DPKG shlibs
 
-			Vector<Vector<String>> needed = BatchReadelfNeeded(round);
+				String nm = owner.GetCount() ? owner : sn;
 
-			// Resolve ALL loader paths of this round's NEEDED sonames
-			// with one readlink call. Trim-then-split-then-count-guard:
-			// without the pre-trim the count is always args+1, the guard
-			// always fails, and every transitive loses its owner.
-			Index<String> rawfiles;
-			for(const Vector<String>& ns : needed)
-				for(const String& sn : ns)
-					rawfiles.FindAdd(FindSonameFile(sn));   // may be empty
-
-			VectorMap<String, String> real_of;
-			{
-				Vector<String> args;
-				for(const String& p : rawfiles)
-					if(p.GetCount())
-						args.Add(p);
-				if(args.GetCount()) {
-					String out = TrimBoth(Sys("readlink -f \"" + Join(args, "\" \"") + "\""));
-					Vector<String> lines = Split(out, '\n', false);
-					if(lines.GetCount() == args.GetCount())
-						for(int i = 0; i < args.GetCount(); i++)
-							real_of.Add(args[i], TrimBoth(lines[i]));
-				}
-			}
-
-			// Attribute the round's edges and enqueue the newly discovered files.
-			for(int i = 0; i < round.GetCount(); i++) {
-				String from = qfrom[head + i];
-				for(const String& sn : needed[i]) {
-					String rawfile = FindSonameFile(sn);
-					String nfile = real_of.Get(rawfile, String());
-					if(!nfile.GetCount()) nfile = rawfile;
-
-					String owner = nfile.GetCount() ? OwnerOfFileFast(nfile) : String();
-					if(owner.IsEmpty())
-						owner = SonameOwnerDB().Get(sn, String());   // RPM provides + DPKG shlibs
-
-					String nm = owner.GetCount() ? owner : sn;
-
-					bool fresh;
-					CompIdxExt(nm, fresh);
-					if(fresh) {
-						SBOMComponent& m = cs.Add();
-						m.bom_ref = m.name = nm;
-						m.external = T_DYNAMIC_PLATFORM_TRANSITIVE;
-						if(IsRPM() || IsDPKG())
-							FillPkgMeta(m);
-					}
-					int fq = ci_ext.Get(from, -1);
-					if(fq >= 0)
-						AddDependency(cs[fq], nm);
-					if(nfile.GetCount() && discovered.Find(nfile) < 0) {
-						discovered.Add(nfile);
-						queue.Add(nfile);           // <- the closure edge that was lost
-						qfrom.Add(nm);
-					}
-				}
-			}
-			head = round_end;
-		}
-		
-		// Step 5 — toolchain baseline (POSIX only)
-		if(!msvc) {
-			if(mk.mainconfigparam.Find("PORTABLE_HYBRID") >= 0) {
-				progress_total = progress_done + 1;
-				if(Tick()) {
-					cs.Clear();
-					return cs;
-				}
-				String nm = IsRPM() || IsPACMAN() ? "glibc" : "libc6";
 				bool fresh;
 				CompIdxExt(nm, fresh);
+				if(fresh) {
+					SBOMComponent& m = cs.Add();
+					m.bom_ref = m.name = nm;
+					m.external = T_DYNAMIC_PLATFORM_TRANSITIVE;
+					if(IsRPM() || IsDPKG())
+						FillPkgMeta(m);
+				}
+				int fq = ci_ext.Get(from, -1);
+				if(fq >= 0)
+					AddDependency(cs[fq], nm);
+				if(nfile.GetCount() && discovered.Find(nfile) < 0) {
+					discovered.Add(nfile);
+					queue.Add(nfile);           // <- the closure edge that was lost
+					qfrom.Add(nm);
+				}
+			}
+		}
+		head = round_end;
+	}
+	return true;
+}
+
+bool SBOMContext::AddPosixBaseline()
+{
+	if(win_target)
+		return true;
+
+	// Toolchain baseline (POSIX only)
+	if(!msvc) {
+		if(mk.mainconfigparam.Find("PORTABLE_HYBRID") >= 0) {
+			progress_total = progress_done + 1;
+			if(Tick())
+				return false;
+			String nm = IsRPM() || IsPACMAN() ? "glibc" : "libc6";
+			bool fresh;
+			CompIdxExt(nm, fresh);
+			if(fresh) {
+				SBOMComponent& m = cs.Add();
+				m.bom_ref = m.name = nm;
+				m.external = T_DYNAMIC_PLATFORM;
+				if(IsRPM() || IsDPKG() || IsPACMAN())
+					FillPkgMeta(m);
+			}
+			if(own_ci[0] >= 0)
+				AddDependency(cs[own_ci[0]], nm);
+		}
+		else if(link_mode == LINK_DYNAMIC) {
+			progress_total = progress_done + 4;
+			for(const char *rt : {"c", "m", "stdc++", "gcc_s"}) {
+				if(Tick())
+					return false;
+				String owner = OwnerOfFileFast(DynOwnerFile(rt));
+				if(owner.IsEmpty() && IsRPM())
+					owner = SonameOwnerDB().Get("lib" + String(rt) + ".so.1", String());
+				String nm = owner.GetCount() ? owner : String("lib") + rt;
+				bool fresh;
+				int c = CompIdxExt(nm, fresh);
 				if(fresh) {
 					SBOMComponent& m = cs.Add();
 					m.bom_ref = m.name = nm;
 					m.external = T_DYNAMIC_PLATFORM;
 					if(IsRPM() || IsDPKG() || IsPACMAN())
 						FillPkgMeta(m);
+
 				}
+				else if(cs[c].external > T_DYNAMIC_PLATFORM)
+					cs[c].external = T_DYNAMIC_PLATFORM;    // direct req outranks transitive discovery
+					
 				if(own_ci[0] >= 0)
 					AddDependency(cs[own_ci[0]], nm);
 			}
-			else if(link_mode == LINK_DYNAMIC) {
-				progress_total = progress_done + 4;
-				for(const char *rt : {"c", "m", "stdc++", "gcc_s"}) {
-					if(Tick()) {
-						cs.Clear();
-						return cs;
-					}
-					String owner = OwnerOfFileFast(DynOwnerFile(rt));
-					if(owner.IsEmpty() && IsRPM())
-						owner = SonameOwnerDB().Get("lib" + String(rt) + ".so.1", String());
-					String nm = owner.GetCount() ? owner : String("lib") + rt;
-					bool fresh;
-					int c = CompIdxExt(nm, fresh);
-					if(fresh) {
-						SBOMComponent& m = cs.Add();
-						m.bom_ref = m.name = nm;
-						m.external = T_DYNAMIC_PLATFORM;
-						if(IsRPM() || IsDPKG() || IsPACMAN())
-							FillPkgMeta(m);
-
-					}
-					else if(cs[c].external > T_DYNAMIC_PLATFORM)
-						cs[c].external = T_DYNAMIC_PLATFORM;    // direct req outranks transitive discovery
-						
-					if(own_ci[0] >= 0)
-						AddDependency(cs[own_ci[0]], nm);
-				}
-			}
 		}
 	}
+	return true;
+}
 #endif
-	
-	// Final pass: apply license overrides
+
+// Stage 6 — apply external-dependency license overrides (last, after all
+// fragments and expansions have run). Never cancels; returns true.
+bool SBOMContext::ApplyLicenseOverrides()
+{
 	for(SBOMComponent& c : cs) {
 		String ol = override_licenses.Get(c.name, Null);
 		if(ol.GetCount()) {
@@ -2321,13 +2139,82 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 			c.licenses << ol;
 		}
 	}
-
-	return cs;
+	return true;
 }
 
-// ============================================================================
+// MAIN ORCHESTRATION: CreateSBOMComponents
+
+Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
+{
+	cs.Clear();
+	cdx_ref_idx.Clear();
+
+	progress_gate = &progress;
+	own_ci.SetCount(wspc.GetCount(), -1);
+	all_host = AllHostPackagesList();
+	
+	// Stage 2: per-package gather
+	if(!GatherOwnPackages()) {
+		cs.Clear();
+		return pick(cs);
+	}
+
+	progress_total = progress_done + decls.GetCount();
+
+#ifdef PLATFORM_POSIX
+	if(!win_target && (IsRPM() || IsPACMAN())) {
+		(void)FileOwnerDB();  // Force-populate RPM/PACMAN ownership map before step 3 uses it
+	}
+#endif
+
+	// Stage 3: decl resolution + tier assignment
+	if(!ResolveDeclarations()) {
+		cs.Clear();
+		return pick(cs);
+	}
+
+	// Windows vcpkg transitive expansion
+	if(!ExpandWinVcpkg()) {
+		cs.Clear();
+		return pick(cs);
+	}
+
+	if(!AddMsvcCrt()) {
+		cs.Clear();
+		return pick(cs);
+	}
+
+	if(!AddLlvmMingwToolchain()) {
+		cs.Clear();
+		return pick(cs);
+	}
+
+	if(!AddWindowsPlatformNode()) {
+		cs.Clear();
+		return pick(cs);
+	}
+	
+#ifdef PLATFORM_POSIX
+	if(!ClosePosixNeeded()) {
+		cs.Clear();
+		return pick(cs);
+	}
+
+	if(!AddPosixBaseline()) {
+		cs.Clear();
+		return pick(cs);
+	}
+#endif
+	
+	if(!ApplyLicenseOverrides()) {
+		cs.Clear();
+		return pick(cs);
+	}
+
+	return pick(cs);
+}
+
 // Entry Points — delegate to SBOMContext
-// ============================================================================
 
 Array<SBOMComponent> MakeBuild::CreateSBOMComponents(const String& triplet, Gate<int, int> progress)
 {
@@ -2347,9 +2234,7 @@ String MakeBuild::CreateSBOM(const String& triplet, int mode)
 	return CreateSBOM(CreateSBOMComponents(triplet), mode);
 }
 
-// ============================================================================
 // Emission (unchanged, already efficient)
-// ============================================================================
 
 String MakeBuild::CreateSBOM(const Array<SBOMComponent>& cs, int mode)
 {
@@ -2448,10 +2333,8 @@ String MakeBuild::CreateSBOM(const Array<SBOMComponent>& cs, int mode)
 		if(!IsEmpty(c.purl))
 			component("purl", c.purl);
 		
-		// Pedigree: upstream source-state provenance, vcpkg components only.
-		// CycloneDX 1.7 pedigree schema: commits[] { uid, url?, notes? }.
-		// uid is required; url optional — omitted when the repo wasn't
-		// recoverable rather than emitting an empty string.
+		// Pedigree (CycloneDX 1.7): uid required; url omitted when the repo
+		// was not recoverable, rather than emitting an empty string.
 		if(c.pedigreeCommits.GetCount()) {
 			JsonArray commits;
 			for(const String& sha : c.pedigreeCommits) {
@@ -2486,9 +2369,7 @@ String MakeBuild::CreateSBOM(const Array<SBOMComponent>& cs, int mode)
 		for(String dep : c.depends)
 			if(alive.Find(dep) >= 0)
 				deps << dep;
-		// CycloneDX normative requirement: components with no
-		// (remaining) dependencies MUST be declared as empty
-		// elements - absence means "unknown", empty means "none".
+		// CycloneDX: empty dependsOn = "none", absent = "unknown" — always emit.
 		dependencies << Json("ref", c.bom_ref)("dependsOn", deps);
 	}
 

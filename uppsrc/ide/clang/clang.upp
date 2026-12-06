@@ -11,6 +11,8 @@ external_dependency(DPKG) libclang-dev;
 
 external_dependency(RPM) clang-devel;
 
+external_dependency(PACMAN) clang;
+
 file
 	clang.h,
 	libclang.h,
@@ -23,5 +25,6 @@ file
 	Indexer.cpp,
 	Info readonly separator,
 	Copying,
-	WIN32.sbom.json;
+	WIN32.sbom.json,
+	LINUX.sbom.json;
 
