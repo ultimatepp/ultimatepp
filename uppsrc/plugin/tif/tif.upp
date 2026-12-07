@@ -11,7 +11,7 @@ library
 
 library(PORTABLE_HYBRID) "jbig Lerc webp sharpyuv";
 
-external_dependency(WIN32) tiff;
+external_dependency(VCPKG) tiff;
 
 external_dependency(DPKG) libtiff-dev;
 
