@@ -9,6 +9,7 @@
 /out/
 /UppHub/
 /vcpkg/
+/ports/openssl/
 /*.bm
 /*.missing
 /*.var

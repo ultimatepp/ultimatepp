@@ -164,6 +164,9 @@ if (-not (Test-Step "pkgs")) {
     Push-Location $vcpkg
     try {
         $vcpkgLog = Join-Path $state "vcpkg-install.log"
+        # openssl mingwarm64 overlay port (see ports\sync-openssl-overlay.ps1)
+        & (Join-Path $root "ports\sync-openssl-overlay.ps1") -Root $root
+        $env:VCPKG_OVERLAY_PORTS = (Join-Path $root "ports")
         & $vcpkgExe install bzip2 libjpeg-turbo liblzma libpng lz4 openssl pcre2 xxhash zlib zstd --triplet $triplet *> $vcpkgLog
         $vcpkgExitCode = $LASTEXITCODE
         if ($vcpkgExitCode -ne 0) {
