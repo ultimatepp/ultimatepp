@@ -772,6 +772,15 @@ Ide::Ide()
 			TheIde()->PaintTitlebarInfo(draw);
 	});
 
+	ai_list.Height(ai_list.GetStdSize().cy);
+	ai_new.SetLabel("New");
+	ai_new.SetImage(IdeImg::AI());
+	ai_new.Width(Zx(60));
+	ai_new << [this] { AINew(); };
+	ai_list.AddFrame(ai_new);
+	ai_list.Add(0, "");
+	ai_output.AddFrame(ai_list);
+	ai_list << [this] { AIList(); };
 	ai_splitter.Vert(ai_output, ai_prompt);
 	ai_splitter.SetPos(9000);
 	ai_pane << ai_splitter.SizePos();
@@ -783,13 +792,14 @@ Ide::Ide()
 		AILink(link);
 	};
 	ai_prompt << ai_animation.TopPos(0, DPI(30)).RightPos(0, DPI(30));
-	ai_prompt << ai_cancel.BottomPos(0, Zy(20)).RightPos(0, Zx(30));
+	ai_prompt << ai_cancel.BottomPos(0, Zy(20)).RightPos(0, Zx(40));
 	ai_cancel << [this] {
 		ai_stop = true;
 	};
 	ai_cancel.SetLabel("Stop!");
 	ai_cancel.Hide();
 	ai_animation.Hide();
+	AINew();
 }
 
 Ide::~Ide()

@@ -327,7 +327,6 @@ void Ide::AISummary()
 						summary << hdr << ": " << ai.result << "\n";
 				}
 			}
-			
 			Upp::SaveFile(SourcePath(~dlg.list.Get(i, 1), "summary.ai"), summary);
 		}
 	}

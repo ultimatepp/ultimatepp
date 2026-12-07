@@ -730,11 +730,12 @@ public:
 	
 	ParentCtrl   ai_pane;
 	Splitter     ai_splitter;
-	String       ai_qtf;
 	RichTextCtrl ai_output;
 	DocEditEnter ai_prompt;
 	ImageCtrl    ai_animation;
 	Button       ai_cancel;
+	FrameTop<DropList> ai_list;
+	FrameRight<Button> ai_new;
 
 	// Formats editor's code with Ide format parameters
 	void FormatJSON_XML(bool xml);
@@ -1388,13 +1389,26 @@ public:
 	String   GetAISummaries();
 	void     AISummary();
 	void     SerializeAIChat(Stream& s);
+	void     SerializeAI(Stream& s);
+	void     AINew();
+	void     SetAILabel();
+	void     AIList();
+	void     SaveAIChat();
+	bool     LoadAIChat(const String& id);
+	void     AILoadList();
 
-	String   ai_prev;
+	String                    ai_chat_id;
+	String                    ai_label;
+	String                    ai_prev;
+	String                    ai_qtf;
 	VectorMap<String, String> ai_file; // the last version uploaded to LLM by GET
-	bool     ai_stop;
-	bool     ai_processing_prompt;
+
+	VectorMap<String, String> ai_label_cache;
 
 	// Asynchronous AI http
+
+	bool     ai_stop;
+	bool     ai_processing_prompt;
 
 	HttpRequest ai_http;
 	bool        ai_working = false;
