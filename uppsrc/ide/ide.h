@@ -730,6 +730,7 @@ public:
 	
 	ParentCtrl   ai_pane;
 	Splitter     ai_splitter;
+	ParentCtrl   ai_output_parent;
 	RichTextCtrl ai_output;
 	DocEditEnter ai_prompt;
 	ImageCtrl    ai_animation;
@@ -1375,9 +1376,6 @@ public:
 		String error;
 	};
 	
-	AIThread AIChatGPT(const String& instructions, const String& code, const String& prev_id = Null);
-	AIThread AIGemini(const String& instructions, const String& code, const String& prev_id = Null);
-	AIThread AI(const String& instructions, const String& code, const String& prev_id = Null);
 	void     AIPrompt();
 	String   AIResult();
 	void     AILink(const String& link);
@@ -1407,6 +1405,8 @@ public:
 
 	// Asynchronous AI http
 
+	static Upp::String general_instructions;
+
 	bool     ai_stop;
 	bool     ai_processing_prompt;
 
@@ -1421,6 +1421,7 @@ public:
 	void        AI_Start(const String& instructions, const String& prompt, const String& prev_id);
 	bool        AI_Do();
 	bool        AI_DoMore();
+	void        AI(const String& instructions, const String& prompt, const String& prev_id, Progress& pi);
 
 	typedef   Ide CLASSNAME;
 

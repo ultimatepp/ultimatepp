@@ -779,12 +779,13 @@ Ide::Ide()
 	ai_new << [this] { AINew(); };
 	ai_list.AddFrame(ai_new);
 	ai_list.Add(0, "");
-	ai_output.AddFrame(ai_list);
+	ai_output_parent.SetFrame(ViewFrame());
+	ai_output_parent.AddFrame(ai_list);
+	ai_output_parent << ai_output.SizePos();
 	ai_list << [this] { AIList(); };
-	ai_splitter.Vert(ai_output, ai_prompt);
+	ai_splitter.Vert(ai_output_parent, ai_prompt);
 	ai_splitter.SetPos(9000);
 	ai_pane << ai_splitter.SizePos();
-	ai_output.SetFrame(ViewFrame());
 	ai_output.Margins(DPI(2));
 	ai_prompt.NoProcessEnter();
 	ai_prompt.WhenEnter = [this] { AIPrompt(); };

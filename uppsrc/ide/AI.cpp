@@ -1,4 +1,5 @@
 #include "ide.h"
+#include "ide.h"
 
 #define LDUMP(x) // DUMP(x)
 #define LLOG(x)  // LOG(x)
@@ -49,10 +50,12 @@ void Ide::AI_Start(const String& instructions, const String& prompt, const Strin
 
 bool Ide::AI_Do()
 {
-	if(ai_stop)
+	if(ai_stop) {
 		ai_error = "Canceled by user";
+		ai_working = false;
+	}
 
-	if(ai_error.GetCount() || !ai_working)
+	if(!ai_working)
 		return true;
 
 	if(ai_http.Do())
@@ -80,7 +83,8 @@ bool Ide::AI_Do()
 	}
 
 	if(status != "completed") {
-		ai_error << "Response did not complete. Status: " << status;
+		ai_error << "Response did not complete. Status: " << status
+		         << ", error: " << ai_responseJson["error"];
 		return true;
 	}
 
@@ -110,7 +114,7 @@ bool Ide::AI_Do()
 	return true;
 }
 
-static String general_instructions = R"(
+String Ide::general_instructions = R"(
 	You are a C++ code assistant. You receive a map of source files and header summaries.
 	You may also receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range.
 	The map and marker tell you where to look; they do not establish what the source code says.
@@ -190,36 +194,38 @@ bool Ide::AI_DoMore()
 		}
 		if(q >= 0) {
 			String path = ai_result.Mid(q);
-			for(const char *delim : { "\n", "⚡", " " }) {
+			for(const char *delim : { "\n", "⚡" }) {
 				int q = path.Find(delim);
 				if(q >= 0)
 					path.Trim(q);
 			}
 			LLOG("GET FILE " << path);
-			String code;
-			for(String n : GetUppDirs()) {
-				FileIn in(n + "/" + path);
-				if(in) {
-					code << "TIME: " << Time(in.GetTime()) << "\n";
-					if(!stamp) {
-						String raw;
-						int ii = 0;
-						while(!in.IsEof()) {
-							String l = in.GetLine();
-							code << ++ii << ": " << l << "\n";
-							raw << l << "\n";
+			if(path.Find("../") < 0 && path.Find("..\\") < 0) { // do not allow 'escaping' the sandbox by using ..
+				String code;
+				for(String n : GetUppDirs()) {
+					FileIn in(n + "/" + path);
+					if(in) {
+						code << "TIME: " << Time(in.GetTime()) << "\n";
+						if(!stamp) {
+							String raw;
+							int ii = 0;
+							while(!in.IsEof()) {
+								String l = in.GetLine();
+								code << ++ii << ": " << l << "\n";
+								raw << l << "\n";
+							}
+							LDUMP(path);
+							ai_file.RemoveKey(path);
+							ai_file.Add(path, raw);
 						}
-						LDUMP(path);
-						ai_file.RemoveKey(path);
-						ai_file.Add(path, raw);
+						
+						String s = ~ai_prompt;
+						s << "\n" << (stamp ? "GET_TIME " : "GET ") << path;
+						ai_prompt <<= s;
+						ai_prompt.SetCursor(INT_MAX);
+						AI_Start(general_instructions, code, ai_responseId);
+						return false;
 					}
-					
-					String s = ~ai_prompt;
-					s << "\n" << (stamp ? "GET_TIME " : "GET ") << path;
-					ai_prompt <<= s;
-					ai_prompt.SetCursor(INT_MAX);
-					AI_Start(general_instructions, code, ai_responseId);
-					return false;
 				}
 			}
 		}
@@ -452,8 +458,6 @@ String Ide::AIResult()
 		                     [](int c) { return c == '`' ? 0 : c; });
 		qtf.Remove(l, sc - l);
 		String s = "[^" + link + "^ \1" + link + "\1]";
-		if(fix)
-			s << " [^!" + link + "^ Fix]";
 		qtf.Insert(l, s);
 	}
 	ai_prev = ai_responseId;
@@ -601,7 +605,7 @@ String AiChatFilename(const String& id)
 
 void Ide::SaveAIChat()
 {
-	if(IsNull(ai_chat_id))
+	if(IsNull(ai_chat_id) || IsNull(ai_prev))
 		return;
 	FileOut out(AiChatFilename(ai_chat_id));
 	SerializeAIChat(out);
@@ -617,11 +621,10 @@ bool Ide::LoadAIChat(const String& id)
 		return false;
 	ai_output.SetQTF(ai_qtf);
 	ai_output.ScrollEnd();
-	DDUMP(ai_label);
 	SetAILabel();
 	ai_working = false;
 	ai_processing_prompt = false;
-	ai_chat_id = AsString(Uuid::Create());
+	ai_chat_id = id;
 	return true;
 }
 
@@ -662,6 +665,7 @@ void Ide::AILoadList()
 void Ide::AIList()
 {
 	Value id = ~ai_list;
-	if(IsString(id))
-		LoadAIChat(id);
+	if(IsString(id) && LoadAIChat(id))
+		return;
+	AINew();
 }
