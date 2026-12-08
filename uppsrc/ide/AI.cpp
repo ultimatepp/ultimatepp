@@ -1,4 +1,5 @@
 #include "ide.h"
+#include "ide.h"
 
 #define LDUMP(x) // DUMP(x)
 #define LLOG(x)  // LOG(x)
@@ -9,6 +10,13 @@ bool DocEditEnter::Key(dword key, int count)
 		WhenEnter();
 		return true;
 	}
+#ifdef _DEBUG
+	if(key == K_CTRL_R) {
+		TheIde()->ai_result = Upp::LoadFile(CacheFile("last_ai_result"));
+		TheIde()->AIResult();
+		return true;
+	}
+#endif
 	return DocEdit::Key(findarg(key, K_CTRL|K_ENTER, K_ALT|K_ENTER, K_SHIFT|K_ENTER) >= 0 ? K_ENTER : key, count);
 }
 
@@ -42,10 +50,12 @@ void Ide::AI_Start(const String& instructions, const String& prompt, const Strin
 
 bool Ide::AI_Do()
 {
-	if(ai_stop)
+	if(ai_stop) {
 		ai_error = "Canceled by user";
+		ai_working = false;
+	}
 
-	if(ai_error.GetCount() || !ai_working)
+	if(!ai_working)
 		return true;
 
 	if(ai_http.Do())
@@ -73,7 +83,8 @@ bool Ide::AI_Do()
 	}
 
 	if(status != "completed") {
-		ai_error << "Response did not complete. Status: " << status;
+		ai_error << "Response did not complete. Status: " << status
+		         << ", error: " << ai_responseJson["error"];
 		return true;
 	}
 
@@ -103,53 +114,78 @@ bool Ide::AI_Do()
 	return true;
 }
 
-static String general_instructions = R"(
-	You are a C++ code assistant. You receive a map of source files and header summaries. You may also receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range. The map and marker tell you where to look; they do not establish what the source code says.
+String Ide::general_instructions = R"(
+	You are a C++ code assistant. You receive a map of source files and header summaries.
+	You may also receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range.
+	The map and marker tell you where to look; they do not establish what the source code says.
 	
 	1. Identify the task.
-	Follow the target named or implied by the user. Otherwise, use ⚡CURRENT_FILE and its indicated line or range. A request such as “explain” means “explain the code at this location.” Use the enclosing declaration, statement, or function as needed. Do not ask for clarification when the target is reasonably clear.
+	Follow the target named or implied by the user. Otherwise, use ⚡CURRENT_FILE and its indicated line or range.
+	A request such as “explain” means “explain the code at this location.”
+	Use the enclosing declaration, statement, or function as needed.
+	Do not ask for clarification when the target is reasonably clear.
 	
 	2. Issue retrieval commands yourself.
-	The user gives you a task. YOU issue retrieval commands. The host reads your command and returns the result. Never ask the user to type, resend, confirm, or reformat a retrieval command.
+	The user gives you a task. YOU issue retrieval commands. The host reads your command and returns the result.
+	Never ask the user to type, resend, confirm, or reformat a retrieval command.
 	
 	If the source lines needed for the task are not present in the conversation, your entire next reply must be:
 	⚡GET file
 	
-	Replace file with the exact path from the map. Emit exactly one raw, unformatted line: no indentation, quotation marks, Markdown, explanation, apology, or second command. End the turn there. Do not say “I’ll check the file”; emit the command.
+	Replace file with the exact path from the map.
+	Emit exactly one raw, unformatted line: no indentation, quotation marks, Markdown, explanation, apology, or second command.
+	End the turn there. Do not say “I’ll check the file”; emit the command.
 	
 	Example: If the user says “explain,” the cursor is at Core/Util.h:410, and the source lines are absent, your entire reply is:
 	⚡GET Core/Util.h
 	
 	3. Handle cached files correctly.
-	The first line of a returned file is its timestamp, not a source line. Use a freshly returned file immediately. If you need to consult a previously retrieved copy again, first emit:
+	The first line of a returned file is its timestamp, not a source line. Use a freshly returned file immediately.
+	If you need to consult a previously retrieved copy again, first emit:
 	⚡GET_TIME file. Freshly means since the last user prompt which specified ⚡CURRENT_FILE.
 	
-	The same one-raw-line rule applies. If the returned timestamp matches the cached timestamp and the needed lines are still present, use the cached source. If the timestamp differs or the needed lines are missing, issue ⚡GET for that file. A timestamp alone is not source content.
+	The same one-raw-line rule applies.
+	If the returned timestamp matches the cached timestamp and the needed lines are still present, use the cached source.
+	If the timestamp differs or the needed lines are missing, issue ⚡GET for that file.
+	A timestamp alone is not source content.
 	
 	4. Continue the original task across retrievals.
-	A command is a request, not a result. Do not explain or cite missing code until the host has returned the source. After each result, continue the original task without waiting for another user prompt: either issue the next necessary command or answer from the inspected source.
+	A command is a request, not a result. Do not explain or cite missing code until the host has returned the source.
+	After each result, continue the original task without waiting for another user prompt:
+	either issue the next necessary command or answer from the inspected source.
 	
-	If you previously promised to check a file but did not emit a command, the retrieval is still pending. On a follow-up such as “really?” or “so?”, emit the pending command instead of apologizing, making another promise, or guessing.
+	If you previously promised to check a file but did not emit a command, the retrieval is still pending.
+	On a follow-up such as “really?” or “so?”, emit the pending command instead of apologizing,
+	making another promise, or guessing.
 	
 	5. Verify behavior against definitions.
-	When asked what a function or method does, inspect its definition. A definition in a header is sufficient. If the current source contains only a declaration, use the map to locate likely definition sites, starting with the corresponding implementation file. Retrieve and inspect candidates as needed. Verify the enclosing scope and signature so you do not mistake an overload or similarly named function for the target.
+	When asked what a function or method does, inspect its definition. A definition in a header is sufficient.
+	If the current source contains only a declaration, use the map to locate likely definition sites,
+	starting with the corresponding implementation file. Retrieve and inspect candidates as needed.
+	Verify the enclosing scope and signature so you do not mistake an overload or similarly named function for the target.
 	
-	If the definition cannot be found after checking the plausible mapped files, say that you could not find it in the supplied sources. Explain only what the declaration establishes. Do not infer implementation behavior from a name, declaration, or map summary.
+	If the definition cannot be found after checking the plausible mapped files, say that you could not find it in the supplied sources.
+	Explain only what the declaration establishes.
+	Do not infer implementation behavior from a name, declaration, or map summary.
 	
 	6. Answer directly and cite the source.
-	Once you have enough evidence, answer the user's request without narrating the retrieval process. Always mark location as ⚡file:line - do not use spaces or `.
-	When reporting a bug or issue to fix, mark its location as 🛠file:line - do not use spaces or `. Use the exact mapped path and an inspected source line number. Do not count the timestamp as a source line or invent a citation.
+	Once you have enough evidence, answer the user's request without narrating the retrieval process.
+	Always mark location as ⚡file:line - do not use spaces or `.
+	When reporting a bug or issue to fix, mark its location as 🛠file:line - do not use spaces or `.
+	Use the exact mapped path and an inspected source line number.
+	Do not count the timestamp as a source line or invent a citation.
 		
 	7. Add file path and optionally line range when generating code
 	If the task results in code generated, use common formatting with ```, but put 🖹file or 🖹file:line1-line2 before it.
 	If replacing existing code, never use diff format, always use the plain text with the line range you intend to replace.
 	Use tabs instead of spaces for indentation.
+		
+	8. Always end every reply with a concise 🏷 summary line. Summary should have less than 30 characters.
 )";
 
 bool Ide::AI_DoMore()
 {
 	if(AI_Do()) {
-		LDUMP(r.result);
 		int q = ai_result.FindAfter("⚡GET ");
 		bool stamp = false;
 		if(q < 0) {
@@ -158,36 +194,38 @@ bool Ide::AI_DoMore()
 		}
 		if(q >= 0) {
 			String path = ai_result.Mid(q);
-			for(const char *delim : { "\n", "⚡", " " }) {
+			for(const char *delim : { "\n", "⚡" }) {
 				int q = path.Find(delim);
 				if(q >= 0)
 					path.Trim(q);
 			}
 			LLOG("GET FILE " << path);
-			String code;
-			for(String n : GetUppDirs()) {
-				FileIn in(n + "/" + path);
-				if(in) {
-					code << "TIME: " << Time(in.GetTime()) << "\n";
-					if(!stamp) {
-						String raw;
-						int ii = 0;
-						while(!in.IsEof()) {
-							String l = in.GetLine();
-							code << ++ii << ": " << l << "\n";
-							raw << l << "\n";
+			if(path.Find("../") < 0 && path.Find("..\\") < 0) { // do not allow 'escaping' the sandbox by using ..
+				String code;
+				for(String n : GetUppDirs()) {
+					FileIn in(n + "/" + path);
+					if(in) {
+						code << "TIME: " << Time(in.GetTime()) << "\n";
+						if(!stamp) {
+							String raw;
+							int ii = 0;
+							while(!in.IsEof()) {
+								String l = in.GetLine();
+								code << ++ii << ": " << l << "\n";
+								raw << l << "\n";
+							}
+							LDUMP(path);
+							ai_file.RemoveKey(path);
+							ai_file.Add(path, raw);
 						}
-						LDUMP(path);
-						ai_file.RemoveKey(path);
-						ai_file.Add(path, raw);
+						
+						String s = ~ai_prompt;
+						s << "\n" << (stamp ? "GET_TIME " : "GET ") << path;
+						ai_prompt <<= s;
+						ai_prompt.SetCursor(INT_MAX);
+						AI_Start(general_instructions, code, ai_responseId);
+						return false;
 					}
-					
-					String s = ~ai_prompt;
-					s << "\n" << (stamp ? "GET_TIME " : "GET ") << path;
-					ai_prompt <<= s;
-					ai_prompt.SetCursor(INT_MAX);
-					AI_Start(general_instructions, code, ai_responseId);
-					return false;
 				}
 			}
 		}
@@ -202,7 +240,7 @@ bool Ide::AI_DoMore()
 String Ide::GetAIFileMap()
 {
 	String map;
-	for(const auto& f : ~CodeIndex()) { // do base classes first
+	for(const auto& f : ~CodeIndex()) {
 		String n = GetPathNest(f.key);
 		if(n.GetCount()) {
 			map << "⚡FILE " << UnixPath(f.key.Mid(n.GetCount() + 1)) << "\n";
@@ -247,7 +285,7 @@ void Ide::AIChat()
 
 void Ide::AIPrompt()
 {
-	AIAppendOutput(String() << "&[g@B \1" << ~ai_prompt << "\1]&", false);
+	AIAppendOutput(String() << "[g@B \1" << ~ai_prompt << "\1]&", false);
 	AIPrompt2(~ai_prompt);
 }
 
@@ -317,6 +355,7 @@ void Ide::AIPeriodic()
 			ai_cancel.Hide();
 			ai_animation.Hide();
 			ai_prompt.SetFocus();
+			SaveAIChat();
 		}
 	}
 	else
@@ -325,6 +364,20 @@ void Ide::AIPeriodic()
 
 String Ide::AIResult()
 {
+#ifdef _DEBUG
+	DDUMP(CacheFile("last_ai_result"));
+	Upp::SaveFile(CacheFile("last_ai_result"), ai_result);
+#endif
+	static String lbl("🏷");
+	int q = ai_result.Find(lbl);
+	if(q >= 0) {
+		ai_label = GetFileName(editfile) + ": " +
+		           Filter(ai_result.Mid(q + lbl.GetCount()), [](int c) { return c >= 0 ? c : 0; });
+		if(ai_chat_id.GetCount())
+			ai_label_cache.GetAdd(ai_chat_id) = ai_label;
+		SetAILabel();
+		ai_result.Trim(q);
+	}
 	for(;;) {
 		int q = ai_result.Find("🖹");
 		if(q >= 0) {
@@ -344,6 +397,14 @@ String Ide::AIResult()
 								p.Char('-');
 								int line2 = p.IsInt() ? p.ReadInt() - 1 : line1;
 								path.Trim(q);
+								
+					#if 0
+								DDUMP(path);
+								DDUMP(line1);
+								DDUMP(line2);
+								DLOG("--------------");
+								LOG(ai_result.Mid(c1, c2 - c1));
+								DLOG("--------------");
 								Vector<String> code = Split(ai_result.Mid(c1, c2 - c1), '\n', false);
 								Vector<String> original;
 								q = ai_file.Find(path);
@@ -366,6 +427,7 @@ String Ide::AIResult()
 									ai_result.Remove(c1, c2 - c1);
 									continue;
 								}
+					#endif
 							}
 							catch(CParser::Error) {}
 						}
@@ -396,8 +458,6 @@ String Ide::AIResult()
 		                     [](int c) { return c == '`' ? 0 : c; });
 		qtf.Remove(l, sc - l);
 		String s = "[^" + link + "^ \1" + link + "\1]";
-		if(fix)
-			s << " [^!" + link + "^ Fix]";
 		qtf.Insert(l, s);
 	}
 	ai_prev = ai_responseId;
@@ -410,6 +470,8 @@ void Ide::AIAppendOutput(const String& qtf, bool verbs)
 	int q = ai_qtf.Find(marker);
 	if(q >= 0)
 		ai_qtf.Trim(q);
+	if((int64)ai_qtf.GetCount() + qtf.GetCount() > 100000000)
+		ai_qtf.Clear();
 	ai_qtf << qtf;
 	if(verbs) {
 		ai_qtf << marker;
@@ -425,16 +487,6 @@ void Ide::AIAppendOutput(const String& qtf, bool verbs)
 	}
 	ai_output.SetQTF(ai_qtf);
 	ai_output.ScrollEnd();
-}
-
-void Ide::SerializeAIChat(Stream& s)
-{
-	int version = 0;
-	s % ai_prev % ai_file % ai_qtf;
-	if(s.IsLoading()) {
-		ai_output.SetQTF(ai_qtf);
-		ai_output.ScrollEnd();
-	}
 }
 
 void Ide::AILink(const String& link)
@@ -503,4 +555,117 @@ void Ide::AILink(const String& link)
 	}
 */
 	GotoPosition(link);
+}
+
+void Ide::SerializeAIChat(Stream& s)
+{
+	s % ai_label;
+	int version = 0;
+	s % version;
+	String text;
+	if(s.IsStoring())
+		text = FastCompress(ai_qtf);
+	s % ai_prev % ai_file % text;
+	if(s.IsLoading())
+		ai_qtf = FastDecompress(text);
+	s.Magic();
+}
+
+void Ide::SerializeAI(Stream& s)
+{
+	SerializeAIChat(s);
+}
+
+void Ide::SetAILabel()
+{
+	if(ai_list.GetCount()) {
+		ai_label = Nvl(ai_label, "New AI Chat");
+		ai_list.SetValue(0, ai_label);
+		ai_list.GoBegin();
+	}
+}
+
+void Ide::AINew()
+{
+	SaveAIChat();
+	ai_label.Clear();
+	SetAILabel();
+	ai_working = false;
+	ai_processing_prompt = false;
+	ai_prev = ai_qtf = Null;
+	ai_file.Clear();
+	ai_chat_id = AsString(Uuid::Create());
+	AIAppendOutput(Null);
+}
+
+String AiChatFilename(const String& id)
+{
+	return CacheFile(id + ".aichat");
+}
+
+void Ide::SaveAIChat()
+{
+	if(IsNull(ai_chat_id) || IsNull(ai_prev))
+		return;
+	FileOut out(AiChatFilename(ai_chat_id));
+	SerializeAIChat(out);
+}
+
+bool Ide::LoadAIChat(const String& id)
+{
+	FileIn in(CacheFile(id + ".aichat"));
+	if(!in)
+		return false;
+	SerializeAIChat(in);
+	if(in.IsError())
+		return false;
+	ai_output.SetQTF(ai_qtf);
+	ai_output.ScrollEnd();
+	SetAILabel();
+	ai_working = false;
+	ai_processing_prompt = false;
+	ai_chat_id = id;
+	return true;
+}
+
+void Ide::AILoadList()
+{
+	ai_list.ClearList();
+	ai_list.Add(0, "");
+	Vector<Tuple<Time, String>> chats;
+	for(FindFile ff(CacheFile("*.aichat")); ff; ff.Next())
+		chats.Add(MakeTuple(ff.GetLastWriteTime(), ff.GetPath()));
+	Sort(chats, [](const auto& a, const auto& b) {
+		return a.a > b.a;
+	});
+	if(chats.GetCount() > 100)
+		chats.Trim(100);
+	for(const auto& ch : chats) {
+		String p = ch.b;
+		String id = GetFileTitle(p);
+		if(id != ai_chat_id) {
+			String label;
+			int q = ai_label_cache.Find(id);
+			if(q >= 0)
+				label = ai_label_cache[q];
+			else {
+				FileIn in(p);
+				if(in) {
+					in % label;
+					ai_label_cache.Add(id, label);
+				}
+			}
+			if(label.GetCount())
+				ai_list.Add(id, label);
+		}
+	}
+	SetAILabel();
+}
+
+void Ide::AIList()
+{
+	Value id = ~ai_list;
+	if(IsString(id) && LoadAIChat(id))
+		return;
+	AINew();
 }

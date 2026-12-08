@@ -199,6 +199,10 @@ void Ide::SetMain(const String& package)
 	MergeWith(sp, ";", GetHomeDirFile("udc"));
 	MergeWith(sp, ";", GetHomeDirFile("upp.src/udc"));
 	SetSpellPath(sp);
+	
+	if(!LoadAIChat(ai_chat_id))
+		AINew();
+	AILoadList();
 }
 
 void Ide::Exit()

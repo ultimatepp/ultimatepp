@@ -137,7 +137,7 @@ void Ide::SerializeWorkspace(Stream& s) {
 	if(version >= 22)
 		editor.SerializeNavigatorWorkspace(s);
 	if(version >= 24)
-		SerializeAIChat(s);
+		s % ai_chat_id;
 }
 
 void Ide::SerializeLastMain(Stream& s)
