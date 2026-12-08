@@ -25,32 +25,32 @@ public:
 	One<Data> data;
 
 public:
-	virtual bool    Create();
-	virtual Size    GetSize();
-	virtual Info    GetInfo();
-	virtual Line    GetLine(int line);
-	virtual int     GetPaletteCount();
-	virtual const RGBA *GetPalette();
-	virtual const RasterFormat *GetFormat();
-	virtual int     GetPageCount();
-	virtual int     GetActivePage() const;
-	virtual void    SeekPage(int page);
-	virtual int     GetPageDelay(int n);
-	virtual Rect    GetPageRect(int n);
-	virtual int     GetPageDisposal(int n);
-	
-	virtual Value   GetMetaData(String id);
-	virtual void    EnumMetaData(Vector<String>& id_list);
-	
+	bool    Create() override;
+	Size    GetSize() override;
+	Info    GetInfo() override;
+	Line    GetLine(int line) override;
+	int     GetPaletteCount() override;
+	const RGBA *GetPalette() override;
+	const RasterFormat *GetFormat() override;
+	int     GetPageCount() override;
+	int     GetActivePage() const override;
+	void    SeekPage(int page) override;
+	int     GetPageDelay(int n) override;
+	Rect    GetPageRect(int n) override;
+	int     GetPageDisposal(int n) override;
+
+	Value   GetMetaData(String id) override;
+	void    EnumMetaData(Vector<String>& id_list) override;
+
 	WICRaster();
-	virtual ~WICRaster();
+	virtual ~WICRaster();                    // destructors stay 'virtual'
 };
 
-typedef WICRaster WICPNGRaster;
-typedef WICRaster WICJPGRaster;
-typedef WICRaster WICTIFRaster;
-typedef WICRaster WICBMPRaster;
-typedef WICRaster WICGIFRaster;
+using WICPNGRaster = WICRaster;
+using WICJPGRaster = WICRaster;
+using WICTIFRaster = WICRaster;
+using WICBMPRaster = WICRaster;
+using WICGIFRaster = WICRaster;
 
 // Generic WIC stream encoder, configured with the container format GUID.
 // Scanlines arrive from RasterEncoder as standard U++ RGBA (b, g, r, a byte
@@ -71,9 +71,9 @@ public:
 
 	WICStreamEncoder& Quality(int q) { quality = q; return *this; }
 
-	virtual int  GetPaletteCount();
-	virtual void Start(Size sz);
-	virtual void WriteLineRaw(const byte *data);
+	int  GetPaletteCount() override;
+	void Start(Size sz) override;
+	void WriteLineRaw(const byte *data) override;
 };
 
 // Concrete encoders are declared here and defined in wicupp.cpp so that

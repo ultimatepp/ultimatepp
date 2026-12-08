@@ -32,7 +32,7 @@
 #define STG_E_INVALIDSEEK ((HRESULT)0x80030026L)
 #endif
 
-NAMESPACE_UPP
+namespace Upp {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Diagnostics - stage/HRESULT trace of the last encoder runs, exposed via
@@ -1610,6 +1610,6 @@ INITIALIZER(WICRaster) {
 	SetIsJPGFn(IsWICJPG);
 }
 
-END_UPP_NAMESPACE
+}
 
 #endif // PLATFORM_WIN32
