@@ -1443,6 +1443,59 @@ int WICRaster::GetPageDelay(int n)
 	return data->pages[n].delay;
 }
 
+// plugin/jpg parity: the EXIF-embedded thumbnail (IFD1 0x201/0x202), served
+// through WIC's IWICBitmapFrameDecode::GetThumbnail. Empty image = none
+// (the common case - not a trace-worthy failure).
+Image WICRaster::GetExifThumbnail()
+{
+	if(!data || !data->dec)
+		return Image();
+	IWICBitmapFrameDecode *frame = NULL;
+	if(FAILED(data->dec->GetFrame(data->page_index, &frame)) || !frame) {
+		WICTRACE("thumb_frame", E_FAIL);
+		return Image();
+	}
+	IWICBitmapSource *thumb = NULL;
+	HRESULT hr = frame->GetThumbnail(&thumb);
+	frame->Release();
+	if(FAILED(hr) || !thumb)
+		return Image();   // no embedded thumbnail - normal, silent
+	UINT w = 0, h = 0;
+	Image result;
+	WICGuard& wg = WIC();
+	if(wg.factory && SUCCEEDED(thumb->GetSize(&w, &h)) && w > 0 && h > 0
+	   && (int64)w * h <= 0x40000000) {   // sane cap, same policy as decode
+		// Normalize to 32bppBGRA (= U++ RGBA layout on Windows).
+		IWICFormatConverter *conv = NULL;
+		IWICBitmapSource *src = thumb;
+		if(SUCCEEDED(wg->CreateFormatConverter(&conv)) && conv
+		   && SUCCEEDED(conv->Initialize(thumb, GUID_WICPixelFormat32bppBGRA,
+		                                 WICBitmapDitherTypeNone, NULL, 0.0,
+		                                 WICBitmapPaletteTypeCustom)))
+			src = conv;
+		ImageBuffer ib(Size(w, h));
+		if(SUCCEEDED(src->CopyPixels(NULL, w * 4, w * h * 4, (byte *)ib[0]))) {
+			// WIC 32bppBGRA -> U++ RGBA: swap the R and B channels.
+			for(int y = 0; y < (int)h; y++) {
+				RGBA *t = ib[y];
+				for(UINT x = 0; x < w; x++) {
+					byte b = t[x].b;   // holds the BGRA buffer's R value
+					t[x].b = t[x].r;   // r field held B
+					t[x].r = b;
+					t[x].a = 255;      // EXIF thumbnails are baseline JPEG
+				}
+			}
+			result = ib;
+		}
+		else
+			WICTRACE("thumb_copy", E_FAIL);
+		if(conv)
+			conv->Release();
+	}
+	thumb->Release();
+	return result;
+}
+
 Rect WICRaster::GetPageRect(int n)
 {
 	if(!data || n < 0 || n >= data->pages.GetCount())

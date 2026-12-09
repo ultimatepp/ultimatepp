@@ -3,8 +3,31 @@
 
 #include <Draw/Draw.h>
 
+#if defined(PLATFORM_WIN32) && defined(flagWIC)
+// WIC backend: PNG support served by plugin/wic. PNGRaster is an alias of
+// the universal WICRaster (which accepts every whitelisted container), and
+// PNGEncoder shims the plugin/png option interface onto WICPNGEncoder.
+#include <plugin/wic/wic.h>
+#endif
+
 namespace Upp {
-	
+
+#if defined(PLATFORM_WIN32) && defined(flagWIC)
+
+using PNGRaster = WICRaster;
+
+class PNGEncoder : public WICPNGEncoder {
+public:
+	// Interlace and IMAGE_MASK have no WIC knob: WIC never writes
+	// interlaced PNGs, tRNS is codec-owned (documented deviations -
+	// see wic.h).
+	PNGEncoder(int bpp = 32, ImageKind kind = IMAGE_UNKNOWN, bool interlace = false)
+		: WICPNGEncoder(bpp) {}
+	PNGEncoder& Interlace(bool b = true)         { return *this; }  // no-op
+};
+
+#else
+
 INITIALIZE(PNGRaster);
 
 class PNGRaster : public StreamRaster {
@@ -46,6 +69,8 @@ private:
 	ImageKind    kind;
 	bool         interlace;
 };
+
+#endif // WIC
 
 }
 

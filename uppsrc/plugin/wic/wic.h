@@ -37,6 +37,7 @@ public:
 	void    SeekPage(int page) override;
 	int     GetPageAspect(int n) override;
 	int     GetPageDelay(int n) override;
+	Image   GetExifThumbnail();   // plugin/jpg parity: EXIF thumbnail, empty if none
 	Rect    GetPageRect(int n) override;
 	int     GetPageDisposal(int n) override;
 
