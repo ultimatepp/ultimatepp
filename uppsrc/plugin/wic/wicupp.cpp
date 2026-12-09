@@ -1816,6 +1816,12 @@ int WICStreamEncoder::GetPaletteCount()
 	if(IsEqualGUID(container, GUID_ContainerFormatBmp)
 	   && (bpp == 1 || bpp == 4 || bpp == 8) && !gray)
 		return bpp == 1 ? 2 : bpp == 4 ? 16 : 256;
+	// Indexed PNG (PNGEncoder bpp parity): 1/2/4/8 indexed, palette from
+	// the framework like the others. Interlace/IMAGE_MASK have no WIC knob
+	// (documented deviation - WIC never writes interlaced PNGs).
+	if(IsEqualGUID(container, GUID_ContainerFormatPng)
+	   && bpp >= 1 && bpp <= 8)
+		return 1 << bpp;
 	return 0;
 }
 
@@ -1848,9 +1854,12 @@ void WICStreamEncoder::Start(Size sz_)
 	if(bmp_indexed && gray && bpp != 1)
 		bpp = 8;              // Mono(): 8-bpp gray ramp, like BMPEncoder;
 	                       // Bpp(1)+Mono() stays 1-bpp with a 2-color ramp
+	bool png_indexed = IsEqualGUID(container, GUID_ContainerFormatPng)
+	                   && bpp >= 1 && bpp <= 8;   // PNGEncoder bpp parity
 	d->direct = !(IsEqualGUID(container, GUID_ContainerFormatTiff)
 	               && bpp >= 1 && bpp <= 8)
-	          && !bmp_indexed;
+	          && !bmp_indexed
+	          && !png_indexed;
 	if(!d->direct) {
 		switch(bpp) {
 		case 1:  format.Set1mf(); break;
@@ -1943,6 +1952,14 @@ void WICStreamEncoder::Start(Size sz_)
 		// BMP packed rows (BMPEncoder 1/4/8 indexed):
 		tif_pf = bpp == 8 ? GUID_WICPixelFormat8bppIndexed
 		      : bpp == 4 ? GUID_WICPixelFormat4bppIndexed
+		      :            GUID_WICPixelFormat1bppIndexed;
+		d->needspal = true;
+	}
+	else if(png_indexed) {
+		// PNG packed rows (PNGEncoder 1/2/4/8 indexed):
+		tif_pf = bpp == 8 ? GUID_WICPixelFormat8bppIndexed
+		      : bpp == 4 ? GUID_WICPixelFormat4bppIndexed
+		      : bpp == 2 ? GUID_WICPixelFormat2bppIndexed
 		      :            GUID_WICPixelFormat1bppIndexed;
 		d->needspal = true;
 	}
@@ -2047,6 +2064,7 @@ void WICStreamEncoder::WriteLineRaw(const byte *s)
 // Concrete encoders (GUIDs stay local to this package)
 
 WICPNGEncoder::WICPNGEncoder()                     : WICStreamEncoder(GUID_ContainerFormatPng)  {}
+WICPNGEncoder::WICPNGEncoder(int bpp_)            : WICStreamEncoder(GUID_ContainerFormatPng)  { bpp = bpp_; }
 WICJPGEncoder::WICJPGEncoder(int q)                : WICStreamEncoder(GUID_ContainerFormatJpeg) { quality = q; }
 WICTIFEncoder::WICTIFEncoder(int bpp_)             : WICStreamEncoder(GUID_ContainerFormatTiff) { bpp = bpp_; }
 WICBMPEncoder::WICBMPEncoder(int bpp_, bool mono_) : WICStreamEncoder(GUID_ContainerFormatBmp) { bpp = bpp_; gray = mono_; }

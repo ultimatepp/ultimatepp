@@ -87,6 +87,10 @@ public:
 class WICPNGEncoder : public WICStreamEncoder {
 public:
 	WICPNGEncoder();
+	// PNGEncoder bpp parity: 1/2/4/8 indexed, 24/32 direct. Interlace and
+	// IMAGE_MASK have no WIC knob (documented deviation: WIC never writes
+	// interlaced PNGs, tRNS is codec-owned).
+	WICPNGEncoder(int bpp_);
 };
 
 class WICJPGEncoder : public WICStreamEncoder {
