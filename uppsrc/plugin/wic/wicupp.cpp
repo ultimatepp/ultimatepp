@@ -1888,6 +1888,11 @@ void WICStreamEncoder::Start(Size sz_)
 
 	d->out = new WICMemStream();
 
+	// DPI write-back (encoder side of Info::dots): U++ 'dots' holds the
+	// physical size in 600-dpi units (see the decoder: dots = px*600/dpi),
+	// so dpi = px*600/dots. Applied per frame once created; failure is a
+	// trace, not fatal - the codecs may ignore unsupported resolutions.
+
 	HRESULT hr = w->CreateEncoder(container, &GUID_VendorMicrosoftBuiltIn, &d->enc);
 	if(FAILED(hr)) {
 		WICTRACE("createencoder", hr);
@@ -1983,6 +1988,22 @@ void WICStreamEncoder::Start(Size sz_)
 	if(FAILED(hr)) {
 		WICTRACE("setsize", hr);
 		return;
+	}
+
+	// DPI write-back (encoder side of Info::dots): U++ 'dots' holds the
+	// physical size in 600-dpi units (decoder: dots = px*600/dpi), so the
+	// inverse is dpi = px*600/dots. Only meaningful when dots differs from
+	// the pixel size (RasterEncoder::Save copies GetInfo().dots from the
+	// source raster; a default-constructed encoder has dots == size == 0).
+	// Failure is a trace, not fatal - codecs may ignore unsupported DPIs.
+	Size dpi_dots = GetDots();   // public accessor; 'dots' itself is private
+	if(dpi_dots.cx > 0 && dpi_dots.cy > 0
+	   && (dpi_dots.cx != sz_.cx || dpi_dots.cy != sz_.cy)) {
+		double dpi_x = (double)sz_.cx * 600.0 / dpi_dots.cx;
+		double dpi_y = (double)sz_.cy * 600.0 / dpi_dots.cy;
+		HRESULT hr2 = d->frame->SetResolution(dpi_x, dpi_y);
+		if(FAILED(hr2))
+			WICTRACE("setresolution", hr2);
 	}
 
 	bool fmtok = false;
