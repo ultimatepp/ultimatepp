@@ -52,6 +52,7 @@ class WicIFDParser {
 		case 1:  case 2: return 1;   // BYTE, ASCII
 		case 3: return 2;           // SHORT
 		case 4: return 4;           // LONG
+		case 5: return 8;           // RATIONAL (two LONGs)
 		case 12: return 8;          // DOUBLE
 		}
 		return -1;
@@ -64,6 +65,10 @@ class WicIFDParser {
 		case 2:  return (int)p[off];
 		case 3:  return (int)W16(off);
 		case 4:  return (int)W32(off);
+		case 5:  {                    // RATIONAL: two LONGs; a zero
+			dword den = W32(off + 4); // denominator yields the numerator,
+			return (double)W32(off) / (den ? den : 1); // like plugin/jpg's ExifF5
+		}
 		case 12: return W64(off);
 		}
 		return Value();

@@ -64,7 +64,7 @@ String WICDiag()
 #ifdef WICDIAG_VERBOSE
 #define WICINFO(x) sWICDiag() << (x)
 #else
-#define WICINFO(x)
+#define WICINFO(x) do { } while(0)   // keep 'if(...) WICINFO(...)' sites warning-clean
 #endif
 
 // Build stamp: lets tests verify they are running against a freshly
@@ -331,6 +331,19 @@ static int sWICMetaInt(IWICMetadataQueryReader *q, const wchar_t *expr, int defv
 	return r;
 }
 
+// Compose an (ASCII) metadata query path into a plain wide buffer. Never
+// route query strings through U++ String/WString conversions here: on this
+// codebase's Windows builds, literal/buffer-composed paths reach WIC intact
+// while String->WString-composed ones silently fail inside
+// GetMetadataByName (isolated empirically; cause still to be determined).
+static void sWICWidePath(const String& s, wchar_t *out, int cap)
+{
+	int n = 0;
+	for(const char *p = ~s, *e = p + s.GetLength(); p < e && n + 1 < cap; p++)
+		*out++ = (wchar_t)(byte)*p;
+	*out = 0;
+}
+
 // Sanity limit for decompressed size: geo imaging may handle very large
 // rasters, so allow up to 4 GB of decoded RGBA data (1 gigapixel); anything
 // larger is rejected before any big allocation happens.
@@ -371,7 +384,7 @@ public:
 	                             // stream - it must outlive dec (paging)
 	HGLOBAL            hg;      // backing store of pis, freed with it
 
-	Data() { dec = NULL; pis = NULL; hg = NULL; page_count = 0; page_index = 0; alpha = false; md_loaded = false; ifd_parsed = false; Zero(cont); }
+	Data() { dec = NULL; pis = NULL; hg = NULL; page_count = 0; page_index = 0; alpha = false; md_loaded = false; ifd_parsed = false; Zero(cont); aspect = 0; ibpp = 0; dots = Size(0, 0); }
 	int                page_count;
 	int                page_index;
 	Array<PageInfo>    pages;
@@ -386,6 +399,7 @@ public:
 	bool WicGeoLookup(const String& id, Value& out) const;
 	bool WicPageKeyLookup(const String& id, Value& out) const;
 	bool WicRawTagLookup(const String& id, Value& out) const;
+	bool WicJpegFriendlyLookup(const String& id, Value& out) const;
 
 	VectorMap<String, Value> md;      // cached per-page metadata
 	bool                     md_loaded;
@@ -394,6 +408,9 @@ public:
 	String                   raw;      // TIFF: whole-file bytes, for our own IFD parser
 	GUID                     cont;     // container format (JPEG "orientation" key)
 	Vector<RGBA>             pal;      // palette of the active page (indexed sources)
+	int                      aspect;   // GIF: aspect ratio * 1000, 0 = undefined
+	int                      ibpp;     // indexed bit depth of the active page (0 = not indexed)
+	Size                     dots;     // DPI-derived dot size of the active page (0,0 = none)
 
 	Value QueryMeta(const String& fullpath);   // direct WIC query, used for
 	                                           // tags the enumerator can't list
@@ -485,6 +502,15 @@ bool WICRaster::Data::Create(Stream& stream)
 				page_count = (int)fc;
 
 				bool isgif = IsEqualGUID(container, GUID_ContainerFormatGif);
+
+				// GIF aspect ratio (aspect * 1000, 0 = undefined): WIC never
+				// surfaces the logical screen descriptor's raw aspect byte,
+				// so read it straight from the header, exactly like GIFRaster
+				// does ((raw + 15) * 125) >> 3.
+				if(isgif && data.GetCount() >= 13) {
+					int raw_aspect = (byte)data[12];
+					aspect = raw_aspect ? ((raw_aspect + 15) * 125) >> 3 : 0;
+				}
 
 				for(UINT i = 0; i < fc; i++) {
 					PageInfo& pg = pages.Add();
@@ -579,6 +605,20 @@ bool WICRaster::Data::DecodeFrame(int page)
 		size = Size(cw, ch);
 		page_index = page;
 
+		// DPI of this page: WIC exposes the container's resolution (PNG pHYs,
+		// JPEG density, TIFF X/YResolution, BMP ppm) as DPI. Match plugin/tif:
+		// none recorded -> dots = pixel size. WIC's bare 96/96 default is
+		// treated as "none" so ordinary images keep dots == size.
+		{
+			double dpi_x = 0, dpi_y = 0;
+			if(SUCCEEDED(frame->GetResolution(&dpi_x, &dpi_y))
+			   && dpi_x > 0 && dpi_y > 0
+			   && !(dpi_x == 96 && dpi_y == 96))
+				dots = Size(fround(cw * 600.0 / dpi_x), fround(ch * 600.0 / dpi_y));
+			else
+				dots = Size(cw, ch);
+		}
+
 		GUID fpf = GUID_WICPixelFormatDontCare;
 		HRESULT ffhr = frame->GetPixelFormat(&fpf);
 		if(FAILED(ffhr))
@@ -590,6 +630,7 @@ bool WICRaster::Data::DecodeFrame(int page)
 			else if(IsEqualGUID(fpf, GUID_WICPixelFormat2bppIndexed)) bpp = 2;
 			else if(IsEqualGUID(fpf, GUID_WICPixelFormat1bppIndexed)) bpp = 1;
 		}
+		ibpp = bpp;   // indexed bit depth of this page (0 = not indexed)
 
 		if(bpp) {
 			// Indexed source: decode the index plane and map through the
@@ -716,6 +757,8 @@ static Value sPropToValue(const PROPVARIANT& v)
 	case VT_UI1: case VT_UI2: return (int)v.uiVal;
 	case VT_I4:  return (int)v.lVal;
 	case VT_UI4: return (int)v.ulVal;
+	case VT_I8:  return Value((int64)v.hVal.QuadPart);
+	case VT_UI8: return Value((int64)v.uhVal.QuadPart);   // packed EXIF rational
 	case VT_R4:  return (double)v.fltVal;
 	case VT_R8:  return (double)v.dblVal;
 	case VT_BOOL: return v.boolVal ? 1 : 0;
@@ -743,6 +786,8 @@ static Value sPropToValue(const PROPVARIANT& v)
 	case VT_UI2: for(ULONG i = 0; i < n; i++) va.Add((int)v.caui.pElems[i]); break;
 	case VT_I4:  for(ULONG i = 0; i < n; i++) va.Add((int)v.cal.pElems[i]); break;
 	case VT_UI4: for(ULONG i = 0; i < n; i++) va.Add((int)v.caul.pElems[i]); break;
+	case VT_I8:  for(ULONG i = 0; i < n; i++) va.Add((int64)v.cah.pElems[i].QuadPart); break;
+	case VT_UI8: for(ULONG i = 0; i < n; i++) va.Add((int64)v.cauh.pElems[i].QuadPart); break;   // packed rationals
 	case VT_R4:  for(ULONG i = 0; i < n; i++) va.Add((double)v.caflt.pElems[i]); break;
 	case VT_R8:  for(ULONG i = 0; i < n; i++) va.Add(v.cadbl.pElems[i]); break;
 	case VT_LPSTR:  for(ULONG i = 0; i < n; i++) va.Add(String(v.calpstr.pElems[i])); break;
@@ -788,13 +833,17 @@ bool WICRaster::Data::LoadFrameMeta(int page)
 				full = "/" + full;
 			PROPVARIANT v;
 			PropVariantInit(&v);
-			if(SUCCEEDED(q->GetMetadataByName((LPCWSTR)~full.ToWString(), &v))) {
+			wchar_t wfull[256];
+			sWICWidePath(full, wfull, 256);   // plain wide buffer (see sWICWidePath)
+			if(SUCCEEDED(q->GetMetadataByName((LPCWSTR)wfull, &v))) {
 				Value val = sPropToValue(v);
 				PropVariantClear(&v);
-				String key = path;
-				if(key.StartsWith("ifd/"))
-					key = key.Mid(4);
-				md.GetAdd(key) = val;
+				if(!val.IsNull()) {   // block markers (/ifd, /app1, ...) map to
+					String key = path;   // null - keep only leaf values
+					if(key.StartsWith("ifd/"))
+						key = key.Mid(4);
+					md.GetAdd(key) = val;
+				}
 			}
 			else
 				PropVariantClear(&v);
@@ -842,7 +891,9 @@ Value WICRaster::Data::QueryMeta(const String& fullpath)
 		for(const String& c : cand) {
 			PROPVARIANT v;
 			PropVariantInit(&v);
-			if(SUCCEEDED(r->GetMetadataByName((LPCWSTR)~c.ToWString(), &v))) {
+			wchar_t wpath[256];
+			sWICWidePath(c, wpath, 256);
+			if(SUCCEEDED(r->GetMetadataByName((LPCWSTR)wpath, &v))) {
 				Value val = sPropToValue(v);
 				PropVariantClear(&v);
 				q->Release();
@@ -1133,6 +1184,164 @@ bool WICRaster::Data::WicRawTagLookup(const String& id, Value& out) const
 	return false;
 }
 
+// JPEG friendly EXIF keys, matching plugin/jpg's names: "orientation",
+// "Software", "DateTime", "DateTimeOriginal", "DateTimeDigitized",
+// "XResolution", "YResolution", "ResolutionUnit" and the GPS set
+// ("GPSLatitude", "GPSLongitude", "GPSAltitude", "GPSImgDirectionRef",
+// "GPSImgDirection"). Resolution/GPS values keep plugin/jpg semantics.
+// Names resolve onto WIC's native EXIF query paths - both views are
+// available at once ("Software" and its native path both work).
+bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
+{
+	if(!IsEqualGUID(cont, GUID_ContainerFormatJpeg) || !dec)
+		return false;
+
+	IWICBitmapFrameDecode *frame = NULL;
+	if(FAILED(dec->GetFrame(page_index, &frame)))
+		return false;
+	IWICMetadataQueryReader *q = sQueryReader(dec, frame, page_index);
+	frame->Release();
+	if(!q)
+		return false;
+
+	// Query one EXIF tag; probes the base IFD and the EXIF sub-IFD.
+	// Paths are composed into a plain wchar_t buffer (like a literal) -
+	// do NOT round-trip through U++ String/WString here: a temporary
+	// lifetime or encoding defect in that path silently broke every
+	// composed query, while the hardcoded literal in WicPageKeyLookup
+	// worked for the very same tags.
+	auto Tag = [&](int tag, Value& val) -> bool {
+		static const wchar_t *bases[] = { L"/app1/ifd/{ushort=", L"/app1/ifd/exif/{ushort=" };
+		for(const wchar_t *base : bases) {
+			wchar_t path[64];
+			lstrcpynW(path, base, 64);
+			wchar_t num[16];
+			int nt = 0;
+			int t = tag;
+			do { num[nt++] = L'0' + t % 10; t /= 10; } while(t);
+			for(int i = nt - 1; i >= 0; i--) {
+				int cl = (int)wcslen(path);
+				if(cl >= 63) break;
+				path[cl] = num[i];
+				path[cl + 1] = 0;
+			}
+			int cl = (int)wcslen(path);
+			if(cl < 63) { path[cl] = L'}'; path[cl + 1] = 0; }
+			PROPVARIANT v;
+			PropVariantInit(&v);
+			if(SUCCEEDED(q->GetMetadataByName(path, &v))) {
+				val = sPropToValue(v);
+				PropVariantClear(&v);
+				return !val.IsNull();
+			}
+			PropVariantClear(&v);
+		}
+		return false;
+	};
+
+	// Reduce one EXIF RATIONAL to a double, accepting both shapes WIC uses:
+	// a packed VT_UI8 (numerator in the LOW 32 bits, denominator in the HIGH
+	// 32 bits - verified empirically: 300/1 arrived as 0x000000010000012C)
+	// or a two-element {num, den} vector. Denominator 0 yields the numerator
+	// (plugin/jpg's ExifF5 semantics).
+	auto RatVal = [&](const Value& rv, double& out) -> bool {
+		if(rv.Is<int64>()) {
+			int64 p = rv.Get<int64>();
+			int64 num = p & 0xFFFFFFFFLL;
+			int64 den = p >> 32;
+			out = (double)num / (double)(den ? den : 1);
+			return true;
+		}
+		if(rv.Is<ValueArray>() && rv.Get<ValueArray>().GetCount() == 2) {
+			ValueArray a = rv.Get<ValueArray>();
+			if(!a[0].Is<double>() && !a[0].Is<int>())
+				return false;
+			double num = (double)a[0];
+			double den = a[1].Is<double>() ? (double)a[1] : (a[1].Is<int>() ? (double)a[1] : 0);
+			out = num / (den ? den : 1);
+			return true;
+		}
+		if(rv.Is<double>()) {
+			out = rv.Get<double>();
+			return true;
+		}
+		return false;
+	};
+
+	bool hit = false;
+	Value v;
+	if(id == "orientation") {
+		hit = Tag(0x112, v);   // 274
+		out = v;
+	}
+	else if(id == "Software")             hit = Tag(0x131, out);
+	else if(id == "DateTime")             hit = Tag(0x132, out);
+	else if(id == "DateTimeOriginal")     hit = Tag(0x9003, out);
+	else if(id == "DateTimeDigitized")   hit = Tag(0x9004, out);
+	else if(id == "ResolutionUnit")       hit = Tag(0x128, out);
+	else if(id == "XResolution" || id == "YResolution") {
+		// WIC hands back RATIONALs packed (num<<32|den) or as {num,den};
+		// plugin/jpg exposes the reduced double.
+		Value rv;
+		hit = Tag(id[0] == 'X' ? 0x11a : 0x11b, rv);
+		double d;
+		if(hit)
+			hit = RatVal(rv, d), out = d;
+	}
+	else if(id == "GPSLatitude" || id == "GPSLongitude") {
+		Value rv;
+		hit = Tag(id == "GPSLatitude" ? 2 : 4, rv);
+		if(hit) {
+			// Three RATIONALs {num,den}: deg + min/60 + sec/3600
+			ValueArray a;
+			if(rv.Is<ValueArray>() && rv.Get<ValueArray>().GetCount() >= 6
+			   && (a = rv.Get<ValueArray>(), true)) {
+				double d0, d1, d2;
+				if(RatVal(a[0], d0) && RatVal(a[1], d1) && RatVal(a[2], d2)) {
+					out = d0 + d1 / 60 + d2 / 3600;
+				}
+				else
+					hit = false;
+			}
+			else if(rv.Is<int64>()) {
+				// packed single rational: WIC arrays of packed rationals may
+				// surface as one entry per query; a single packed value here
+				// is latitude/longitude degrees only (minutes/seconds zero)
+				int64 p = rv.Get<int64>();
+				int64 den = p & 0xFFFFFFFFLL;
+				out = (double)(p >> 32) / (double)(den ? den : 1);
+			}
+			else
+				hit = false;
+		}
+	}
+	else if(id == "GPSAltitude") {
+		Value rv;
+		double d;
+		hit = Tag(6, rv) && RatVal(rv, d);
+		if(hit)
+			out = d;
+	}
+	else if(id == "GPSImgDirectionRef") {
+		Value rv;
+		hit = Tag(16, rv) && rv.Is<String>();
+		if(hit) {
+			String s = rv.Get<String>();
+			out = s.Mid(0, 1);
+		}
+	}
+	else if(id == "GPSImgDirection") {
+		Value rv;
+		double d;
+		hit = Tag(17, rv) && RatVal(rv, d);
+		if(hit)
+			out = d;
+	}
+
+	q->Release();
+	return hit;
+}
+
 WICRaster::WICRaster()
 {
 }
@@ -1156,9 +1365,27 @@ Raster::Info WICRaster::GetInfo()
 {
 	Info info;
 	if(data) {
-		info.bpp = 32;
 		info.kind = data->alpha ? IMAGE_ALPHA : IMAGE_OPAQUE;
-		info.dots = data->size;
+		// Honest bpp: indexed pages report their real index bit depth
+		// (GIF/BMP/palette PNG), everything else decodes to 32bppBGRA.
+		info.bpp = data->ibpp ? data->ibpp : 32;
+		info.colors = data->ibpp ? (1 << data->ibpp) : 0;
+		// dots == size when the container recorded no resolution (tif
+		// convention); otherwise computed in DecodeFrame from WIC DPI.
+		info.dots = data->dots;
+		// Orientation: TIFF tag 274 (via our IFD parser, default 1) or JPEG EXIF
+		// 274 (via the WIC query reader) - both share the same 1..8 semantics,
+		// so both map through plugin/jpg's clamp(v - 1, 0, 7). plugin/tif's
+		// FLIP table compensates for its libtiff row-flipping pipeline, which
+		// does not apply to WIC's straightforward top-down decode.
+		int orient = 0;
+		Value v;
+		if(data->WicPageKeyLookup("tiff_orientation", v) && IsNumber(v))
+			orient = (int)v;
+		else if(data->WicPageKeyLookup("orientation", v) && IsNumber(v))
+			orient = (int)v;
+		if(orient >= 1 && orient <= 8)
+			info.orientation = clamp(orient - 1, 0, 7);
 	}
 	return info;
 }
@@ -1200,6 +1427,13 @@ void WICRaster::SeekPage(int page)
 		data->md_loaded = false;
 		data->DecodeFrame(page);
 	}
+}
+
+int WICRaster::GetPageAspect(int n)
+{
+	// GIF aspect ratio * 1000, 0 = undefined (reads the logical screen
+	// descriptor's raw aspect byte; only GIFs populate 'aspect').
+	return data ? data->aspect : 0;
 }
 
 int WICRaster::GetPageDelay(int n)
@@ -1264,6 +1498,8 @@ Value WICRaster::GetMetaData(String id)
 			return v;
 		if(data->WicPageKeyLookup(id, v))
 			return v;
+		if(data->WicJpegFriendlyLookup(id, v))
+			return v;
 		if(data->WicRawTagLookup(id, v))
 			return v;
 	}
@@ -1307,6 +1543,19 @@ void WICRaster::EnumMetaData(Vector<String>& id_list)
 		for(const WicIFDTag& t : data->ifd.ifds[data->page_index])
 			id_list.Add("tiff:" + AsString((int)t.tag));
 	}
+	// JPEG friendly EXIF aliases (native WIC paths are listed by
+	// LoadFrameMeta above; these are the plugin/jpg-compatible names).
+	if(data && IsEqualGUID(data->cont, GUID_ContainerFormatJpeg)) {
+		static const char *jf[] = { "orientation", "Software", "DateTime",
+			"DateTimeOriginal", "DateTimeDigitized", "XResolution",
+			"YResolution", "ResolutionUnit", "GPSLatitude", "GPSLongitude",
+			"GPSAltitude", "GPSImgDirectionRef", "GPSImgDirection" };
+		for(const char *fk : jf) {
+			Value v;
+			if(data->WicJpegFriendlyLookup(fk, v))
+				id_list.Add(fk);
+		}
+	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1330,7 +1579,12 @@ public:
 	void WriteLine(const byte *s);
 	bool Commit();
 
-	Data()  { out = NULL; enc = NULL; frame = NULL; needspal = false; linei = 0; ok = false; stream = NULL; }
+	Data()  { out = NULL; enc = NULL; frame = NULL; needspal = false; linei = 0; ok = false; stream = NULL; direct = true; stride = 0; havepal = false; }
+	bool                   direct;   // rows arrive as 4-byte BGRA (vs framework-packed)
+	int                    stride;   // packed mode: bytes per row
+	bool                   havepal;  // packed mode: framework palette captured
+	Vector<dword>          fpal;     // packed mode: palette as WICColor (0xAABBGGRR)
+	String                 comment;  // GIF: comment text, copied from the encoder in Start
 	~Data()
 	{
 		Commit();
@@ -1347,7 +1601,9 @@ void WICStreamEncoder::Data::WriteLine(const byte *s)
 {
 	if(!ok || !buf)
 		return;
-	memcpy(~buf + linei * sz.cx * 4, s, sz.cx * 4);
+	// Packed (indexed) rows are 'stride' bytes; BGRA rows are 4*cx.
+	int rb = direct ? sz.cx * 4 : stride;
+	memcpy(~buf + linei * rb, s, rb);
 	linei++;
 	if(linei == sz.cy)
 		Commit(); // last row: flush while the U++ stream is still alive
@@ -1373,6 +1629,60 @@ bool WICStreamEncoder::Data::Commit()
 	HRESULT      hr = S_OK;
 	IWICBitmap  *bitmap = NULL;
 	IWICPalette *pal = NULL;
+	if(!direct) {
+		// Framework-packed rows (indexed TIFF): write the palette, then the
+		// rows, directly - no format conversion involved.
+		do {
+			hr = w->CreatePalette(&pal);
+			if(FAILED(hr)) {
+				WICTRACE("createpalette", hr);
+				break;
+			}
+			// Vector<> has no '~' (that is Buffer's operator) - use Begin().
+			WICColor *palptr = NULL;
+			UINT palcnt = 0;
+			if(havepal) {
+				palptr = (WICColor *)fpal.Begin();
+				palcnt = (UINT)fpal.GetCount();
+			}
+			hr = pal->InitializeCustom(palptr, palcnt);
+			if(FAILED(hr)) {
+				WICTRACE("palcustom", hr);
+				break;
+			}
+			hr = frame->SetPalette(pal);
+			if(FAILED(hr)) {
+				WICTRACE("setpalette", hr);
+				break;
+			}
+			hr = frame->WritePixels(sz.cy, stride, stride * sz.cy, ~buf);
+			if(FAILED(hr)) {
+				WICTRACE("writepixels", hr);
+				break;
+			}
+			hr = frame->Commit();
+			if(FAILED(hr)) {
+				WICTRACE("framecommit", hr);
+				break;
+			}
+			hr = enc->Commit();
+			if(FAILED(hr)) {
+				WICTRACE("encodercommit", hr);
+				break;
+			}
+		} while(false);
+		if(pal)
+			pal->Release();
+		if(FAILED(hr))
+			return false;
+		int64 len = out->Size();
+		if(len <= 0) {
+			WICTRACE("empty", E_FAIL);
+			return false;
+		}
+		stream->Put64(out->Ptr(), len);
+		return true;
+	}
 	do {
 		hr = w->CreateBitmapFromMemory((UINT)sz.cx, (UINT)sz.cy, GUID_WICPixelFormat32bppBGRA,
 		                               sz.cx * 4, (UINT)sz.cx * sz.cy * 4, ~buf, &bitmap);
@@ -1411,6 +1721,42 @@ bool WICStreamEncoder::Data::Commit()
 		if(FAILED(hr)) {
 			WICTRACE("writesource", hr);
 			break;
+		}
+
+		// GIF comment extension (GIFEncoder.Comment parity): write the
+		// comment via the metadata query writer BEFORE frame->Commit(),
+		// because WIC seals metadata with the frame commit. Path spelling
+		// per the GIF metadata block specification ("/commentext/TextEntry").
+		// Failure is traced, not fatal - a GIF without its comment is still
+		// a valid GIF.
+		if(comment.GetCount()) {
+			IWICMetadataQueryWriter *qw = NULL;
+			hr = frame->GetMetadataQueryWriter(&qw);
+			if(SUCCEEDED(hr) && qw) {
+				hr = E_FAIL;
+				// Verified empirically: "/commentext/TextEntry" + VT_LPSTR is
+				// the only spelling WIC's GIF codec accepts (VT_LPWSTR and
+				// the {str=} variants get E_INVALIDARG). NOTE: this Windows
+				// build accepts the write but does NOT serialize a comment
+				// extension into the file - Comment() is therefore
+				// best-effort, matching documented codec behavior.
+				PROPVARIANT v;
+				PropVariantInit(&v);
+				size_t nb = comment.GetLength() + 1;
+				LPSTR heap = (LPSTR)CoTaskMemAlloc(nb);
+				if(heap) {
+					memcpy(heap, ~comment, nb);
+					v.vt = VT_LPSTR;
+					v.pszVal = heap;
+					hr = qw->SetMetadataByName(L"/commentext/TextEntry", &v);
+					if(FAILED(hr))
+						WICTRACE("comment", hr);
+					PropVariantClear(&v);   // frees 'heap' legitimately
+				}
+				qw->Release();
+			}
+			else
+				WICTRACE("querywriter", hr);
 		}
 
 		hr = frame->Commit();
@@ -1452,6 +1798,7 @@ WICStreamEncoder::WICStreamEncoder(const GUID& container_)
 	container = container_;
 	quality = 75;
 	bpp = 24;
+	gray = false;
 }
 
 WICStreamEncoder::~WICStreamEncoder()
@@ -1460,6 +1807,15 @@ WICStreamEncoder::~WICStreamEncoder()
 
 int WICStreamEncoder::GetPaletteCount()
 {
+	// Indexed TIFF: the framework builds/quantizes the palette for us (see
+	// RasterEncoder::SetPalette) and we hand it to the WIC frame in Commit.
+	if(IsEqualGUID(container, GUID_ContainerFormatTiff) && bpp >= 1 && bpp <= 8)
+		return 1 << bpp;
+	// Indexed BMP: same, unless Mono() - BMPEncoder writes a gray ramp
+	// instead when grayscale is set (GetPaletteCount() returns 0 there).
+	if(IsEqualGUID(container, GUID_ContainerFormatBmp)
+	   && (bpp == 1 || bpp == 4 || bpp == 8) && !gray)
+		return bpp == 1 ? 2 : bpp == 4 ? 16 : 256;
 	return 0;
 }
 
@@ -1479,7 +1835,56 @@ void WICStreamEncoder::Start(Size sz_)
 	data = d;
 	d->sz = sz_;
 	d->stream = &GetStream();
+	d->comment = comment;   // Data::Commit reads its own copy (GIF comment ext)
 	d->buf.Alloc(sz_.cx * sz_.cy * 4);
+
+	// TIFF indexed bpp (TIFEncoder contract) and BMP indexed bpp/16->24
+	// (BMPEncoder contract): rows arrive already packed
+	// by the framework (RasterFormat::Write below chose 'format' in Start,
+	// RasterEncoder::Create allocated line_bytes and WriteLine packs rows),
+	// so we disable the BGRA detour entirely for this frame.
+	bool bmp_indexed = IsEqualGUID(container, GUID_ContainerFormatBmp)
+	                   && (bpp == 1 || bpp == 4 || bpp == 8);
+	if(bmp_indexed && gray && bpp != 1)
+		bpp = 8;              // Mono(): 8-bpp gray ramp, like BMPEncoder;
+	                       // Bpp(1)+Mono() stays 1-bpp with a 2-color ramp
+	d->direct = !(IsEqualGUID(container, GUID_ContainerFormatTiff)
+	               && bpp >= 1 && bpp <= 8)
+	          && !bmp_indexed;
+	if(!d->direct) {
+		switch(bpp) {
+		case 1:  format.Set1mf(); break;
+		case 2:  format.Set2mf(); break;
+		case 4:  format.Set4mf(); break;
+		default: format.Set8();  break;
+		}
+		// CAUTION: RasterEncoder::GetPalette() returns a valid pointer to
+		// UNINITIALIZED data when GetPaletteCount()==0 (e.g. BMP Mono(),
+		// which by design provides no framework palette). Gate on the
+		// count, never on the pointer.
+		int palcount = GetPaletteCount();
+		const RGBA *pal = palcount ? GetPalette() : NULL;
+		if(pal) {
+			d->fpal.SetCount(1 << bpp);
+			for(int i = 0; i < (1 << bpp); i++) {
+				const RGBA& c = pal[i];
+				d->fpal[i] = 0xFF000000u | (c.r << 16) | (c.g << 8) | c.b;
+			}
+			d->havepal = true;
+		}
+		// BMP Mono(): no framework palette (GetPaletteCount()==0 above), so
+		// synthesize the gray ramp exactly like BmpWrite.cpp does.
+		if(IsEqualGUID(container, GUID_ContainerFormatBmp) && gray && !d->havepal) {
+			int c = 1 << bpp;
+			d->fpal.SetCount(c);
+			for(int i = 0; i < c; i++) {
+				int g = 255 * i / (c - 1);
+				d->fpal[i] = 0xFF000000u | (g << 16) | (g << 8) | g;
+			}
+			d->havepal = true;
+		}
+		d->stride = (sz_.cx * bpp + 7) / 8;
+	}
 
 	d->out = new WICMemStream();
 
@@ -1501,16 +1906,41 @@ void WICStreamEncoder::Start(Size sz_)
 	// file), so BGR comes first for BMP.
 	static const GUID pf_png[] = { GUID_WICPixelFormat32bppBGRA };
 	static const GUID pf_jpg[] = { GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat24bppBGR };
-	static const GUID pf_tif[] = { GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat24bppBGR };
+	static const GUID pf_tif24[] = { GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat24bppBGR };
 	static const GUID pf_bmp[] = { GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppBGR };
 	static const GUID pf_gif[] = { GUID_WICPixelFormat8bppIndexed };
 
 	const GUID *pf = pf_png;
 	int         n = 1;
 	if(IsEqualGUID(container, GUID_ContainerFormatJpeg))      { pf = pf_jpg; n = 2; }
-	else if(IsEqualGUID(container, GUID_ContainerFormatTiff)) { pf = pf_tif; n = 2; }
+	else if(IsEqualGUID(container, GUID_ContainerFormatTiff)) { pf = pf_tif24; n = 2; }
 	else if(IsEqualGUID(container, GUID_ContainerFormatBmp))  { pf = pf_bmp; n = 2; }
 	else if(IsEqualGUID(container, GUID_ContainerFormatGif))  { pf = pf_gif; n = 1; d->needspal = true; }
+
+	// TIFF bpp (plugin/tif's TIFEncoder contract): 1/2/4/8 indexed, 24/32
+	// direct. The framework packs rows via RasterFormat::Write (Start sets
+	// 'format'), so the negotiated WIC pixel format must match those bytes.
+	GUID tif_pf = GUID_WICPixelFormatDontCare;
+	if(IsEqualGUID(container, GUID_ContainerFormatTiff)) {
+		switch(bpp) {
+		case 1:  tif_pf = GUID_WICPixelFormat1bppIndexed; break;
+		case 2:  tif_pf = GUID_WICPixelFormat2bppIndexed; break;
+		case 4:  tif_pf = GUID_WICPixelFormat4bppIndexed; break;
+		case 8:  tif_pf = GUID_WICPixelFormat8bppIndexed; break;
+		default: bpp = 24; /* falls through to candidate list */
+		case 24: tif_pf = GUID_WICPixelFormat24bppBGR; break;
+		case 32: tif_pf = GUID_WICPixelFormat32bppBGRA; break;
+		}
+		if(bpp >= 1 && bpp <= 8)
+			d->needspal = true;
+	}
+	else if(bmp_indexed) {
+		// BMP packed rows (BMPEncoder 1/4/8 indexed):
+		tif_pf = bpp == 8 ? GUID_WICPixelFormat8bppIndexed
+		      : bpp == 4 ? GUID_WICPixelFormat4bppIndexed
+		      :            GUID_WICPixelFormat1bppIndexed;
+		d->needspal = true;
+	}
 
 	// Frame properties must be written into the property bag BEFORE
 	// frame->Initialize(). Only JPEG honors ImageQuality.
@@ -1558,6 +1988,15 @@ void WICStreamEncoder::Start(Size sz_)
 	bool fmtok = false;
 	HRESULT hr2 = E_FAIL;
 	GUID    negotiated = pf[0];
+	if(!d->direct) {
+		// indexed TIFF: one specific format, no candidates
+		negotiated = tif_pf;
+		hr2 = d->frame->SetPixelFormat(&negotiated);
+		fmtok = SUCCEEDED(hr2);
+		if(!fmtok)
+			WICTRACE("setpixelformat", hr2);
+	}
+	else
 	for(int i = 0; i < n && !fmtok; i++) {
 		GUID fx = pf[i];   // SetPixelFormat writes back the actually chosen format
 		hr2 = d->frame->SetPixelFormat(&fx);
@@ -1589,7 +2028,7 @@ void WICStreamEncoder::WriteLineRaw(const byte *s)
 WICPNGEncoder::WICPNGEncoder()                     : WICStreamEncoder(GUID_ContainerFormatPng)  {}
 WICJPGEncoder::WICJPGEncoder(int q)                : WICStreamEncoder(GUID_ContainerFormatJpeg) { quality = q; }
 WICTIFEncoder::WICTIFEncoder(int bpp_)             : WICStreamEncoder(GUID_ContainerFormatTiff) { bpp = bpp_; }
-WICBMPEncoder::WICBMPEncoder()                     : WICStreamEncoder(GUID_ContainerFormatBmp)  {}
+WICBMPEncoder::WICBMPEncoder(int bpp_, bool mono_) : WICStreamEncoder(GUID_ContainerFormatBmp) { bpp = bpp_; gray = mono_; }
 WICGIFEncoder::WICGIFEncoder()                     : WICStreamEncoder(GUID_ContainerFormatGif)  {}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

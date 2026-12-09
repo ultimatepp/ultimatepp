@@ -35,6 +35,7 @@ public:
 	int     GetPageCount() override;
 	int     GetActivePage() const override;
 	void    SeekPage(int page) override;
+	int     GetPageAspect(int n) override;
 	int     GetPageDelay(int n) override;
 	Rect    GetPageRect(int n) override;
 	int     GetPageDisposal(int n) override;
@@ -64,7 +65,10 @@ public:
 
 	GUID   container;
 	double quality;   // 0..100, used for JPEG
-	int    bpp;       // advisory, TIFF bits-per-pixel
+	int    bpp;       // TIFF/BMP bits-per-pixel (indexed 1..8 = packed rows)
+	bool   gray;      // BMP Mono(): gray ramp palette, no framework palette
+	String comment;   // GIF: written as a comment extension via the
+	                  // metadata query writer in Commit (after frame init)
 
 	WICStreamEncoder(const GUID& container_);
 	virtual ~WICStreamEncoder();
@@ -97,12 +101,28 @@ public:
 
 class WICBMPEncoder : public WICStreamEncoder {
 public:
-	WICBMPEncoder();
+	WICBMPEncoder(int bpp_ = 24, bool mono_ = false);
+
+	// plugin/bmp BMPEncoder setup-interface parity. Indexed bpp (1/4/8)
+	// takes the packed-row path; 16 maps to 24 (WIC's BMP codec has no
+	// 16-bpp encode format - documented deviation from BMPEncoder).
+	WICBMPEncoder& Bpp(int b)            { bpp = b; return *this; }
+	WICBMPEncoder& Mono(bool m = true)   { gray = m; return *this; }
 };
 
 class WICGIFEncoder : public WICStreamEncoder {
 public:
 	WICGIFEncoder();
+
+	// plugin/gif GIFEncoder setup-interface parity. IgnoreAlpha is
+	// accept-and-ignore by design: WIC's quantizer owns the transparent-
+	// index choice and exposes no knob for it (documented deviation).
+	// Comment is best-effort: the comment is handed to WIC's metadata
+	// query writer ("/commentext/TextEntry"); this WIC build accepts the
+	// write but does not serialize it into the GIF - if Microsoft fixes
+	// the codec, comments start working with no change here.
+	WICGIFEncoder& IgnoreAlpha()          { return *this; }
+	WICGIFEncoder& Comment(const String& c) { comment = c; return *this; }
 };
 
 bool IsWICJPG(StreamRaster *s);
