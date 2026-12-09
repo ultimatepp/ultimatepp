@@ -3,8 +3,28 @@
 
 #include <Draw/Draw.h>
 
+#if defined(PLATFORM_WIN32) && defined(flagWIC)
+// WIC backend: JPEG support served by plugin/wic. JPGRaster is an alias of
+// the universal WICRaster, IsJPG maps to IsWICJPG, and JPGEncoder shims the
+// plugin/jpg option interface onto WICJPGEncoder (Quality is native).
+#include <plugin/wic/wic.h>
+#endif
+
 namespace Upp {
-	
+
+#if defined(PLATFORM_WIN32) && defined(flagWIC)
+
+using JPGRaster = WICRaster;
+inline bool IsJPG(StreamRaster *s)               { return IsWICJPG(s); }
+
+class JPGEncoder : public WICJPGEncoder {
+public:
+	JPGEncoder(int quality = 50)                 : WICJPGEncoder(quality) {}
+	JPGEncoder& Quality(int q)                   { WICJPGEncoder::Quality(q); return *this; }
+};
+
+#else
+
 INITIALIZE(JPGRaster);
 
 class JPGRaster : public StreamRaster {
@@ -24,7 +44,7 @@ public:
 	virtual const RasterFormat *GetFormat();
 	virtual Value   GetMetaData(String id);
 	virtual void    EnumMetaData(Vector<String>& id_list);
-	
+
 	Image   GetExifThumbnail();
 };
 
@@ -47,6 +67,8 @@ public:
 private:
 	int          quality;
 };
+
+#endif // WIC
 
 }
 

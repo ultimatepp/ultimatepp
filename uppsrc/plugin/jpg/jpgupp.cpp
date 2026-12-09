@@ -1,4 +1,5 @@
 #include <Draw/Draw.h>
+#if !defined(flagWIC) || !defined(flagWIN32)
 #include <setjmp.h>
 #include <jerror.h>
 #include <jpeglib.h>
@@ -741,3 +742,5 @@ INITIALIZER(JPGRaster)
 }
 
 }
+
+#endif
