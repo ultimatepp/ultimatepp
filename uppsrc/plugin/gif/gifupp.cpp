@@ -1,3 +1,4 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
 #include "gif.h"
 
 namespace Upp {
@@ -980,3 +981,5 @@ INITIALIZER(GifRaster)
 }
 
 }
+
+#endif
