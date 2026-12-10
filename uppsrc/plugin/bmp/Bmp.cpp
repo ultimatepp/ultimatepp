@@ -1,3 +1,4 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
 #include "bmp.h"
 
 namespace Upp {
@@ -290,3 +291,5 @@ INITIALIZER(BMPRaster)
 }
 
 }
+
+#endif

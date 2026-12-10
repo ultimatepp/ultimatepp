@@ -1,7 +1,12 @@
 description "BMP image file format\3770,128,128";
 
+acceptflags
+	WIC;
+
 uses
 	Draw;
+
+uses(WIN32 WIC) plugin/wic;
 
 file
 	bmp.h,
@@ -12,4 +17,3 @@ file
 	BmpReg.icpp,
 	Info readonly separator,
 	Copying;
-
