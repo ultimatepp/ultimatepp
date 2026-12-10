@@ -2,16 +2,20 @@ description "TIFF image file format\3770,128,128";
 
 options(BUILDER_OPTION) NOWARNINGS;
 
+acceptflags
+	WIC;
+
 uses
 	plugin\jpg,
 	Painter;
 
-library
-	"tiff lzma jpeg";
+uses(WIN32 WIC) plugin/wic;
 
-library(PORTABLE_HYBRID) "jbig Lerc webp sharpyuv";
+library(!WIC) "tiff lzma jpeg";
 
-external_dependency(VCPKG) tiff;
+library(PORTABLE_HYBRID !WIC) "jbig Lerc webp sharpyuv";
+
+external_dependency(VCPKG !WIC) tiff;
 
 external_dependency(DPKG) libtiff-dev;
 
@@ -33,4 +37,3 @@ file
 	tif.h,
 	tifupp.cpp,
 	Copying;
-

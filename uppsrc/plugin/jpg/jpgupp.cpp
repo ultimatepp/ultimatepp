@@ -1,9 +1,10 @@
-#include <Draw/Draw.h>
 #if !defined(flagWIC) || !defined(flagWIN32)
+
+#include <Draw/Draw.h>
+
 #include <setjmp.h>
 #include <jerror.h>
 #include <jpeglib.h>
-//#include <turbojpeg.h>
 
 #include "jpg.h"
 
