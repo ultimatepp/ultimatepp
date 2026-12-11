@@ -1,3 +1,5 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
+
 #include <png.h>
 
 #include <Draw/Draw.h>
@@ -514,3 +516,5 @@ INITIALIZER(PNGRaster) {
 }
 
 }
+
+#endif

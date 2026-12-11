@@ -1,3 +1,5 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
+
 #include "tif.h"
 
 #include <Painter/Painter.h>
@@ -1579,3 +1581,5 @@ INITIALIZER(TIFRaster) {
 
 
 }
+
+#endif

@@ -1,14 +1,18 @@
-description "JPEG image file format\3770,128,128";
+description "JPEG image file format\\3770,128,128\377";
 
 options(BUILDER_OPTION) NOWARNINGS;
+
+acceptflags
+	WIC;
 
 uses
 	Draw;
 
-library
-	jpeg;
+uses(WIN32 WIC) plugin/wic;
 
-external_dependency(VCPKG) libjpeg-turbo;
+library(!WIC | !WIN32) jpeg;
+
+external_dependency(VCPKG !WIC) libjpeg-turbo;
 
 external_dependency(DPKG) libjpeg-turbo8-dev;
 
