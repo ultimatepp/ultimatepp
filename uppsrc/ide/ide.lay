@@ -700,11 +700,15 @@ LAYOUT(SetupWebSearchTabLayout, 556, 200)
 END_LAYOUT
 
 LAYOUT(SetupAILayout, 500, 156)
-	ITEM(Upp::WithDropChoice<Upp::EditString>, model, LeftPosZ(192, 300).TopPosZ(4, 19))
-	ITEM(Upp::Label, dv___1, SetLabel(t_("API key")).LeftPosZ(4, 40).TopPosZ(28, 19))
-	ITEM(Upp::EditString, key, LeftPosZ(64, 428).TopPosZ(28, 19))
-	ITEM(Upp::Label, dv___3, SetLabel(t_("AI")).LeftPosZ(4, 40).TopPosZ(4, 19))
-	ITEM(Upp::DropList, kind, LeftPosZ(64, 124).TopPosZ(4, 19))
+	ITEM(Upp::Label, dv___0, SetLabel(t_("OpenAI key")).LeftPosZ(4, 76).TopPosZ(8, 19))
+	ITEM(Upp::EditString, chatgpt_key, HSizePosZ(72, 8).TopPosZ(8, 19))
+	ITEM(Upp::Label, dv___2, SetLabel(t_("Models")).LeftPosZ(24, 40).TopPosZ(32, 19))
+	ITEM(Upp::EditString, chatgpt_models, HSizePosZ(72, 8).TopPosZ(32, 19))
+	ITEM(Upp::Label, dv___4, SetLabel(t_("Gemini key")).LeftPosZ(4, 80).TopPosZ(56, 19))
+	ITEM(Upp::EditString, gemini_key, HSizePosZ(72, 8).TopPosZ(56, 19))
+	ITEM(Upp::Label, dv___6, SetLabel(t_("Models")).LeftPosZ(24, 40).TopPosZ(80, 19))
+	ITEM(Upp::EditString, gemini_models, HSizePosZ(72, 8).TopPosZ(80, 19))
+	ITEM(Upp::Label, dv___8, SetLabel(t_("Use ; to separate model names")).LeftPosZ(72, 168).TopPosZ(104, 19))
 END_LAYOUT
 
 LAYOUT(GotoLayout, 796, 524)

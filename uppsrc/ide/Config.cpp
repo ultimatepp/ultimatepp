@@ -4,7 +4,7 @@
 
 void Ide::SerializeWorkspace(Stream& s) {
 	int i;
-	int version = 24;
+	int version = 25;
 	s / version;
 	s.Magic(0x12354);
 	if(s.IsStoring()) {
@@ -138,6 +138,9 @@ void Ide::SerializeWorkspace(Stream& s) {
 		editor.SerializeNavigatorWorkspace(s);
 	if(version >= 24)
 		s % ai_chat_id;
+	if(version >= 25)
+		s % current_ai_model;
+	SyncAIModels();
 }
 
 void Ide::SerializeLastMain(Stream& s)
@@ -197,7 +200,7 @@ void Sentinel(Stream& s, const char *txt)
 
 void Ide::Serialize(Stream& s)
 {
-	int version = 39;
+	int version = 40;
 	Sentinel(s, "before 12341234");
 	s.Magic(0x12341234);
 	Sentinel(s, "after magic");
@@ -417,11 +420,18 @@ void Ide::Serialize(Stream& s)
 		s % valgrind_options;
 	
 	if(version >= 40)
-		s % ai_kind;
-
-	if(version >= 39)
+		s % chatgpt_key % chatgpt_models % gemini_key % gemini_models;
+	else if(version >= 39) {
+		String ai_model, ai_key;
 		s % ai_model % ai_key;
-
+		if(s.IsLoading()) {
+			chatgpt_models = ai_model;
+			chatgpt_key = ai_key;
+		}
+	}
+	
+	if(s.IsLoading())
+		SyncAIModels();
 #ifdef PLATFORM_WIN32
 	if(s.IsLoading() && HostConsole == "/usr/bin/xterm -e")
 		HostConsole = "powershell.exe";

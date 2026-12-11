@@ -1,4 +1,4 @@
-description "Demostrates Split, SplitTo, Join, Merge, MergeWith functions\377";
+description "Demonstrates Split, SplitTo, Join, Merge, MergeWith functions\377";
 
 uses
 	Core;

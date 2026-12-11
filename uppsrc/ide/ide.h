@@ -724,10 +724,6 @@ public:
 		true;
 #endif
 
-	int          ai_kind = CHATGPT;
-	String       ai_model;
-	String       ai_key;
-	
 	ParentCtrl   ai_pane;
 	Splitter     ai_splitter;
 	ParentCtrl   ai_output_parent;
@@ -735,8 +731,9 @@ public:
 	DocEditEnter ai_prompt;
 	ImageCtrl    ai_animation;
 	Button       ai_cancel;
-	FrameTop<DropList> ai_list;
-	FrameRight<Button> ai_new;
+	FrameTop<DropList>   ai_list;
+	FrameRight<Button>   ai_new;
+	FrameLeft<DropList> ai_model;
 
 	// Formats editor's code with Ide format parameters
 	void FormatJSON_XML(bool xml);
@@ -944,6 +941,7 @@ public:
 
         void  CopyPosition();
         void  GotoPosition();
+		bool  GotoPosition(const String& f, int line, int line2 = -1);
 		bool  GotoPosition(const String& cs);
         
     void      ReformatMenu(Bar& menu);
@@ -1394,6 +1392,15 @@ public:
 	void     SaveAIChat();
 	bool     LoadAIChat(const String& id);
 	void     AILoadList();
+	void     SyncAIModels();
+	void     AIModel();
+
+	String                    chatgpt_key;
+	String                    chatgpt_models;
+	String                    gemini_key;
+	String                    gemini_models;
+	
+	String                    current_ai_model;
 
 	String                    ai_chat_id;
 	String                    ai_label;
@@ -1409,6 +1416,7 @@ public:
 
 	bool     ai_stop;
 	bool     ai_processing_prompt;
+	int      ai_last_poll_ms = msecs();
 
 	HttpRequest ai_http;
 	bool        ai_working = false;
@@ -1417,7 +1425,10 @@ public:
 	String      ai_responseId;
 	String      ai_error;
 	String      ai_result;
-	
+	int         ai_input_tokens = 0;
+	int         ai_cached_tokens = 0;
+	int         ai_output_tokens = 0;
+
 	void        AI_Start(const String& instructions, const String& prompt, const String& prev_id);
 	bool        AI_Do();
 	bool        AI_DoMore();

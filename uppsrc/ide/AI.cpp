@@ -1,8 +1,8 @@
 #include "ide.h"
 #include "ide.h"
 
-#define LDUMP(x) // DUMP(x)
-#define LLOG(x)  // LOG(x)
+#define LDUMP(x)  DUMP(x)
+#define LLOG(x)   LOG(x)
 
 bool DocEditEnter::Key(dword key, int count)
 {
@@ -10,13 +10,6 @@ bool DocEditEnter::Key(dword key, int count)
 		WhenEnter();
 		return true;
 	}
-#ifdef _DEBUG
-	if(key == K_CTRL_R) {
-		TheIde()->ai_result = Upp::LoadFile(CacheFile("last_ai_result"));
-		TheIde()->AIResult();
-		return true;
-	}
-#endif
 	return DocEdit::Key(findarg(key, K_CTRL|K_ENTER, K_ALT|K_ENTER, K_SHIFT|K_ENTER) >= 0 ? K_ENTER : key, count);
 }
 
@@ -24,11 +17,11 @@ void Ide::AI_Start(const String& instructions, const String& prompt, const Strin
 {
 	ai_http.NewRequest();
 	ai_http.Url("https://api.openai.com/v1/responses")
-	       .Header("Authorization", "Bearer " + ai_key)
+	       .Header("Authorization", "Bearer " + chatgpt_key)
 	       .Timeout(0);
 
 	Upp::Json request;
-	request("model", ai_model)
+	request("model", current_ai_model)
 	       ("prompt_cache_key", "experimental_query")
 	       ("instructions", instructions)
 	       ("input", prompt)
@@ -76,7 +69,7 @@ bool Ide::AI_Do()
 	if(findarg(status, "queued", "in_progress") >= 0) {
 		ai_http.NewRequest();
 		ai_http.Url("https://api.openai.com/v1/responses/" + ai_responseId)
-		       .Header("Authorization", "Bearer " + ai_key)
+		       .Header("Authorization", "Bearer " + chatgpt_key)
 		       .Timeout(0);
 		ai_working = true;
 		return false;
@@ -105,10 +98,13 @@ bool Ide::AI_Do()
 	Value usage = ai_responseJson["usage"];
 	if(!IsNull(usage)) {
 		Value inputDetails = usage["input_tokens_details"];
-		PutVerbose(String() << "Input tokens: " << usage["input_tokens"]);
-		PutVerbose(String() << "Cached input tokens: " << inputDetails["cached_tokens"]);
-		PutVerbose(String() << "Output tokens: " << usage["output_tokens"]);
-		PutVerbose(String() << "Total tokens: " << usage["total_tokens"]);
+		auto Get = [&](Value v) -> int {
+			return IsNumber(v) ? (int)v : 0;
+		};
+		int in = Get(usage["input_tokens"]);
+		ai_cached_tokens = Get(inputDetails["cached_tokens"]);
+		ai_input_tokens += in - ai_cached_tokens;
+		ai_output_tokens += Get(usage["output_tokens"]);
 	}
 	
 	return true;
@@ -116,7 +112,9 @@ bool Ide::AI_Do()
 
 String Ide::general_instructions = R"(
 	You are a C++ code assistant. You receive a map of source files and header summaries.
-	You may also receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range.
+	You may receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range.
+	You may recieve a ⚡CURRENT_PACKAGE marker identifying a directory that contains multiple source files.
+	If the request specifies "package" (e.g. Review the package), you are supposed to review all the files in the directory.
 	The map and marker tell you where to look; they do not establish what the source code says.
 	
 	1. Identify the task.
@@ -171,14 +169,24 @@ String Ide::general_instructions = R"(
 	6. Answer directly and cite the source.
 	Once you have enough evidence, answer the user's request without narrating the retrieval process.
 	Always mark location as ⚡file:line - do not use spaces or `.
-	When reporting a bug or issue to fix, mark its location as 🛠file:line - do not use spaces or `.
+	For every reported issue, append a unique issue ID tag as the final characters of
+	that issue, after all locations, in this exact form: 🛠id🛠.
 	Use the exact mapped path and an inspected source line number.
+	You can use line range like 33-55. Do not insert any other characters into line range.
+	Do not create lists of line ranges for single file, only one line or line range per entry.
 	Do not count the timestamp as a source line or invent a citation.
 		
-	7. Add file path and optionally line range when generating code
-	If the task results in code generated, use common formatting with ```, but put 🖹file or 🖹file:line1-line2 before it.
-	If replacing existing code, never use diff format, always use the plain text with the line range you intend to replace.
-	Use tabs instead of spaces for indentation.
+	7. Add file path and optionally line range when generating code.
+    If generating code to add, replace, or delete, put `🖹file:line,count` on a separate line immediately before the fenced code block. Use the exact mapped path.
+    `line` is a 1-based line number in the original file.
+    `count` is the number of original lines to replace, starting at `line`.
+    If `count` is 0, insert immediately before `line`; to append at EOF, use one line past the last line.
+    For deletion, use `count` > 0 and an empty code block.
+    For multiple edits, use one header and code block per contiguous edit.
+    Count against the original file, and list edits from highest line to lowest.
+    Retrieve enough source to verify the line and count; do not guess.
+    Never use diff format. Use tabs for indentation
+
 		
 	8. Always end every reply with a concise 🏷 summary line. Summary should have less than 30 characters.
 )";
@@ -216,7 +224,7 @@ bool Ide::AI_DoMore()
 							}
 							LDUMP(path);
 							ai_file.RemoveKey(path);
-							ai_file.Add(path, raw);
+							ai_file.Add(path, ZstdCompress(raw));
 						}
 						
 						String s = ~ai_prompt;
@@ -230,7 +238,8 @@ bool Ide::AI_DoMore()
 			}
 		}
 		
-		ai_prev = ai_responseId;
+		if(IsNull(ai_error))
+			ai_prev = ai_responseId;
 		return true;
 	}
 	
@@ -285,7 +294,7 @@ void Ide::AIChat()
 
 void Ide::AIPrompt()
 {
-	AIAppendOutput(String() << "[g@B \1" << ~ai_prompt << "\1]&", false);
+	AIAppendOutput(String() << "[g@m \1" << ~ai_prompt << "\1]&", false);
 	AIPrompt2(~ai_prompt);
 }
 
@@ -299,6 +308,9 @@ void Ide::AIPrompt2(const String& prompt)
 	String n = GetPathNest(editfile);
 	if(n.GetCount())
 		p << "\n⚡CURRENT_FILE " << UnixPath(editfile.Mid(n.GetCount() + 1)) << "\n";
+	n = GetActivePackage();
+	if(n.GetCount())
+		p << "\n⚡CURRENT_PACKAGE " << UnixPath(n) << "\n";
 	int l, h;
 	if(editor.GetSelection(l, h))
 		p << ", lines " << editor.GetLine(l) + 1 << " - " << editor.GetLine(h) + 1 << "\n";
@@ -344,18 +356,22 @@ void Ide::AIPeriodic()
 {
 	if(ai_processing_prompt) {
 		ai_animation.SetImage(AInimation());
-		if(AI_DoMore()) {
-			if(ai_error.GetCount())
-				AIAppendOutput("[@r " + ai_error + "&]");
-			else
-				AIAppendOutput(AIResult());
-			ai_processing_prompt = false;
-			ai_prompt.SetEditable();
-			ai_prompt <<= Null;
-			ai_cancel.Hide();
-			ai_animation.Hide();
-			ai_prompt.SetFocus();
-			SaveAIChat();
+		int ms = msecs();
+		if(ms > ai_last_poll_ms + 1000) {
+			ai_last_poll_ms = ms;
+			if(AI_DoMore()) {
+				if(ai_error.GetCount())
+					AIAppendOutput("[@r " + ai_error + "&]");
+				else
+					AIAppendOutput(AIResult());
+				ai_processing_prompt = false;
+				ai_prompt.SetEditable();
+				ai_prompt <<= Null;
+				ai_cancel.Hide();
+				ai_animation.Hide();
+				ai_prompt.SetFocus();
+				SaveAIChat();
+			}
 		}
 	}
 	else
@@ -365,7 +381,6 @@ void Ide::AIPeriodic()
 String Ide::AIResult()
 {
 #ifdef _DEBUG
-	DDUMP(CacheFile("last_ai_result"));
 	Upp::SaveFile(CacheFile("last_ai_result"), ai_result);
 #endif
 	static String lbl("🏷");
@@ -378,8 +393,18 @@ String Ide::AIResult()
 		SetAILabel();
 		ai_result.Trim(q);
 	}
+	
+	struct FilePatch : Moveable<FilePatch> {
+		int            line;
+		int            count;
+		Vector<String> text;
+	};
+	
+	VectorMap<String, Vector<FilePatch>> patches;
+	
 	for(;;) {
-		int q = ai_result.Find("🖹");
+		static String file("🖹");
+		int q = ai_result.Find(file);
 		if(q >= 0) {
 			int e = ai_result.Find('\n', q);
 			if(e >= 0) {
@@ -387,49 +412,38 @@ String Ide::AIResult()
 				if(c1 >= 0) {
 					int c2 = ai_result.FindAfter("```", c1 + 3);
 					if(c2 >= 0) {
-						String pathpos = ai_result.Mid(q, e - q);
-						String path = pathpos;
-						int q = path.Find(':');
-						if(q >= 0) {
+						String path = ai_result.Mid(q, e - q);
+						int li = path.Find(':');
+						if(li >= 0) {
 							try {
-								CParser p(pathpos + q + 1);
-								int line1 = p.ReadInt() - 1;
-								p.Char('-');
-								int line2 = p.IsInt() ? p.ReadInt() - 1 : line1;
-								path.Trim(q);
+								FilePatch patch;
+								CParser p(~path + li + 1);
+								patch.line = p.ReadInt() - 1;
+								p.Char(',');
+								patch.count = p.IsInt() ? p.ReadInt() : 0;
+								path.Trim(li);
+								path = path.Mid(file.GetCount());
 								
-					#if 0
-								DDUMP(path);
-								DDUMP(line1);
-								DDUMP(line2);
-								DLOG("--------------");
-								LOG(ai_result.Mid(c1, c2 - c1));
-								DLOG("--------------");
-								Vector<String> code = Split(ai_result.Mid(c1, c2 - c1), '\n', false);
-								Vector<String> original;
-								q = ai_file.Find(path);
-								if(q < 0)
-									for(String n : GetUppDirs()) {
-										FileIn in(n + "/" + path);
-										if(in)
-											while(!in.IsEof())
-												original << in.GetLine();
-										break;
-									}
-								else
-									original = Split(ai_file[q], '\n', false);
-								if(line1 <= line2 && line1 >= 0 && line1 < original.GetCount() && line2 < original.GetCount()) {
-									original.Remove(line1, line2 - line1 + 1);
-									original.Insert(line1, code);
-									//DLOG("--------------");
-									//LOG(Join(original, "\n"));
-									//DLOG("--------------");
-									ai_result.Remove(c1, c2 - c1);
-									continue;
-								}
-					#endif
+								LDUMP(path);
+								LDUMP(patch.line);
+								LDUMP(patch.count);
+								Vector<String> text = Split(ai_result.Mid(c1, c2 - c1), '\n', false);
+								if(text.GetCount() && text[0].StartsWith("```"))
+									text.Remove(0);
+								if(text.GetCount() && text.Top().StartsWith("```"))
+									text.Drop();
+								patch.text = pick(text);
+								LLOG("=====");
+								LLOG(text);
+								LLOG("=====");
+								patches.GetAdd(path) << pick(patch);
+								while(ai_result[c2] == '\n')
+									c2++;
+								ai_result.Remove(q, c2 - q);
+								continue;
 							}
-							catch(CParser::Error) {}
+							catch(CParser::Error) {
+							}
 						}
 					}
 				}
@@ -437,30 +451,95 @@ String Ide::AIResult()
 		}
 		break;
 	}
+
 	String qtf = MarkdownConverter().ToQtf(ai_result);
+#ifdef _DEBUG
+	Upp::SaveFile(CacheFile("last_ai_result_qtf0"), qtf);
+#endif
 	for(;;) {
-		String hdr = "⚡";
+		static String hdr = "⚡";
 		int l = qtf.Find(hdr);
-		bool fix = false;
-		if(l < 0) {
-			hdr = "🛠";
-			l = qtf.Find(hdr);
-			if(l < 0)
-				break;
-			fix = true;
-		}
+		if(l < 0)
+			break;
 		int sc = qtf.FindAfter(":", l);
 		if(sc < 0)
 			break;
 		while(IsDigit(qtf[sc]))
 			sc++;
+		if(qtf[sc] == '`' && qtf[sc + 1] == '-') {
+			sc += 2;
+			while(IsDigit(qtf[sc]))
+				sc++;
+		}
 		String link = Filter(qtf.Mid(l + hdr.GetCount(), sc - l - hdr.GetCount()),
 		                     [](int c) { return c == '`' ? 0 : c; });
 		qtf.Remove(l, sc - l);
-		String s = "[^" + link + "^ \1" + link + "\1]";
-		qtf.Insert(l, s);
+		qtf.Insert(l, "[^" + link + "^ \1" + link + "\1]");
+	}
+	for(;;) {
+		static String fix = "🛠";
+		int l = qtf.Find(fix);
+		if(l < 0)
+			break;
+		int h = qtf.Find(fix, l + fix.GetCount());
+		if(h <= l)
+			break;
+		String link = Filter(qtf.Mid(l + fix.GetCount(), h - l - fix.GetCount()),
+		                     [](int c) { return c == '`' ? 0 : c; });
+		qtf.Remove(l, h + fix.GetCount() - l);
+		qtf.Insert(l, " [^!" + link + "^ 🔨FIX]");
 	}
 	ai_prev = ai_responseId;
+	if(patches.GetCount()) {
+		String patched_files;
+		String error;
+		for(const auto& m : ~patches) {
+			int q = ai_file.Find(m.key);
+			if(q < 0) {
+				error = "Original content missing";
+				break;
+			}
+			Vector<String> file = Split(ZstdDecompress(ai_file[q]), '\n', false);
+			Sort(m.value, [](const auto& a, const auto& b) {
+				return a.line > b.line;
+			});
+			for(const FilePatch& p : m.value) {
+				if(p.count < 0 || p.line + p.count > file.GetCount() || p.line < 0) {
+					error = "Invalid range";
+					break;
+				}
+				file.Remove(p.line, p.count);
+				file.Insert(p.line, p.text);
+			}
+			if(error.GetCount())
+				qtf << "[@m \1" << m.key << "]:\1 [@r " << error << "]";
+			else {
+				String hn = AsString(Uuid::Create());
+				Upp::SaveFile(CacheFile(hn), Join(file, "\n"));
+				qtf << "✧ [^$" << m.key << ":" << hn << "^ \1" << m.key << "\1]&";
+			}
+		}
+	}
+/*	
+	while(qtf.TrimEnd("&"));
+	while(qtf.TrimEnd("&]"))
+		qtf << ']';
+*/	
+	Value usage = ai_responseJson["usage"];
+	if(!IsNull(usage)) {
+		Value inputDetails = usage["input_tokens_details"];
+		auto Fmt = [&](int n) -> String {
+			return n > 9999 ? String() << (n >> 10) << "K"
+		                    : String() << n;
+		};
+		qtf << "[0 Tokens [@g cached: " << Fmt(ai_cached_tokens) << "]"
+		    << ", in: " << Fmt(ai_input_tokens)
+		    << ", [@r out: " << Fmt(ai_output_tokens) << "]]&&";
+	}
+
+#ifdef _DEBUG
+	Upp::SaveFile(CacheFile("last_ai_result_qtf"), qtf);
+#endif
 	return qtf;
 }
 
@@ -470,20 +549,27 @@ void Ide::AIAppendOutput(const String& qtf, bool verbs)
 	int q = ai_qtf.Find(marker);
 	if(q >= 0)
 		ai_qtf.Trim(q);
-	if((int64)ai_qtf.GetCount() + qtf.GetCount() > 100000000)
+	if((int64)ai_qtf.GetCount() + qtf.GetCount() > 20000000) {
 		ai_qtf.Clear();
+		ai_file.Clear();
+	}
 	ai_qtf << qtf;
 	if(verbs) {
 		ai_qtf << marker;
 		auto Verb = [&](const char *verb) {
-			ai_qtf << " [^#" << verb << "^ " << verb << "]";
+			ai_qtf << verb;
+			auto Noun = [&](const char *noun) {
+				ai_qtf << " [^#" << verb << ' ' << noun << "^ " << noun << "]";
+			};
+			Noun("pos");
+			Noun("file");
+			Noun("package");
 		};
 		Verb("Explain");
+		ai_qtf << ", ";
 		Verb("Review");
+		ai_qtf << ", ";
 		Verb("Document");
-		Verb("Explain file");
-		Verb("Review file");
-		Verb("Document file");
 	}
 	ai_output.SetQTF(ai_qtf);
 	ai_output.ScrollEnd();
@@ -497,63 +583,51 @@ void Ide::AILink(const String& link)
 		return;
 	}
 	if(*link == '!') {
-		String path = link.Mid(1);
-		if(!GotoPosition(path))
-			return;
-		ai_prompt <<= "Fix " + path;
+		ai_prompt <<= "Fix " + link.Mid(1);
 		AIPrompt();
 	}
-/*
-		AIThread r = AI(general_instructions,
-		                "Suggest the fix for issue " + path + ". Fix should be a continous range of lines. "
-		                "Show the range of lines you are replacing with line1:line2 range in the first line. "
-		                "Do not add any text or explanation, just the required header and the raw code."
-		                "Do not use any formatting, I will be using the code as is.",
-		                ai_prev);
-		ai_prev = r.response_id;
-		int p = r.result.Find('\n');
-		if(p > 0) {
-			String h = r.result.Mid(0, p);
-			String code = r.result.Mid(p + 1);
-			h.TrimStart("⚡");
-			CParser p(h);
-			int line1, line2;
-			try {
-				line1 = p.ReadInt() - 1;
-				p.Char(':');
-				line2 = p.ReadInt() - 1;
-				Vector<String> l = Split(raw, '\n', false);
-				
-				
-				
-				if(line1 <= line2 && line1 < l.GetCount() && line2 < l.GetCount() && line1 >= 0) {
-					l.Remove(line1, line2 - line1 + 1);
-					Vector<String> fix = Split(code, '\n', false);
-					l.Insert(line1, fix);
-					
-					editor.SetSelection(editor.GetPos(line1), editor.GetPos(line2));
-					static FileSel dummy;
-				    FileDiff& dlg = CreateNewWindow<FileDiff>(dummy);
-				    String left = editor.Get();
-				    String right = Join(l, "\n");
-				    dlg.Set(editfile);
-				    dlg.r <<= "Proposed fix";
-				    dlg.r.Disable();
-				    dlg.diff.Set(left, right);
-				    dlg.diff.indent <<= false;
-				    dlg.diff.indent << [=, &dlg] { dlg.diff.Set(left, right); };
-					dlg.Title("Suggested fix");
-					dlg.Icon(IdeImg::DiffClip());
-				    dlg.OpenMain();
-					return;
-				}
-			}
-			catch(CParser::Error) {}
+	if(*link == '$') {
+		String path;
+		String hash;
+		if(!SplitTo(link.Mid(1), ':', path, hash))
+			return;
+		String slop = CacheFile(hash);
+		if(!FileExists(slop)) {
+			Exclamation("Fix not found - expired?");
+			return;
 		}
-		AIAppendOutput("[g@R Unexpected reply:&][g \1" + r.result + "\1]");
+		for(String n : GetUppDirs()) {
+			String orig = n + "/" + path;
+			if(FileExists(orig)) {
+				static FileSel dummy;
+			    FileDiff& dlg = CreateNewWindow<FileDiff>(dummy);
+			    dlg.Set(orig, slop);
+			    dlg.r <<= "AI generated code";
+			    dlg.r.Disable();
+			    dlg.diff.indent <<= false;
+			    dlg.diff.indent << [=, &dlg] { dlg.diff.Set(path, slop); };
+				dlg.Title("AI");
+				dlg.Icon(IdeImg::DiffClip());
+			    dlg.OpenMain();
+				return;
+			}
+		}
+		Exclamation("Original file not found: \1" + path);
 		return;
 	}
-*/
+	String f;
+	String l;
+	if(SplitTo(link, ":", f, l)) {
+		CParser p(l);
+		try {
+			int line1 = p.ReadInt();
+			p.PassChar('-');
+			int line2 = p.ReadInt();
+			GotoPosition(f, line1, line2);
+			return;
+		}
+		catch(CParser::Error) {}
+	}
 	GotoPosition(link);
 }
 
@@ -660,6 +734,35 @@ void Ide::AILoadList()
 		}
 	}
 	SetAILabel();
+}
+
+void Ide::SyncAIModels()
+{
+	ai_model.ClearList();
+	if(chatgpt_key.GetCount())
+		for(String model : Split(chatgpt_models, ';')) {
+			model = TrimBoth(model);
+			if(model.GetCount())
+				ai_model.Add(model);
+		}
+	if(gemini_key.GetCount())
+		for(String model : Split(gemini_models, ';')) {
+			model = TrimBoth(model);
+			if(model.GetCount())
+				ai_model.Add(model);
+		}
+	
+	if(ai_model.HasKey(current_ai_model))
+		ai_model <<= current_ai_model;
+	else {
+		ai_model.GoBegin();
+		AIModel();
+	}
+}
+
+void Ide::AIModel()
+{
+	current_ai_model = ~ai_model;
 }
 
 void Ide::AIList()

@@ -772,11 +772,17 @@ Ide::Ide()
 			TheIde()->PaintTitlebarInfo(draw);
 	});
 
+	chatgpt_models = "gpt-6-luna;gpt-6.1-terra;gpt-6.2-sol;gpt-6.2-astra";
+	gemini_models = "gemini-3.5-flash-lite;gemini-3.6-flash;gemini-3.8-flash;gemini-4-hydrogen;gemini-4-neon;gemini-4-carbon";
+	SyncAIModels();
 	ai_list.Height(ai_list.GetStdSize().cy);
 	ai_new.SetLabel("New");
 	ai_new.SetImage(IdeImg::AI());
 	ai_new.Width(Zx(60));
 	ai_new << [this] { AINew(); };
+	ai_model << [this] { AIModel(); };
+	ai_model.Width(Zx(80));
+	ai_list.AddFrame(ai_model);
 	ai_list.AddFrame(ai_new);
 	ai_list.Add(0, "");
 	ai_output_parent.SetFrame(ViewFrame());

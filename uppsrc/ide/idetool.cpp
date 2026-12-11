@@ -56,6 +56,27 @@ void Ide::GotoPosition()
 	GotoPosition(ReadClipboardText());
 }
 
+
+bool Ide::GotoPosition(const String& f, int line, int line2)
+{
+	const Workspace& wspc = GetIdeWorkspace();
+	for(int i = 0; i < wspc.GetCount(); i++) {
+		const Package& pk = wspc.GetPackage(i);
+		String pkg = wspc[i];
+		for(String n : pk.file) {
+			String pf = PosFn(pkg, n);
+			int q = f.GetCount() - pf.GetCount() - 1;
+			if(pf == f || q >= 0 && f.EndsWith(PosFn(pkg, n)) && f[q] == '/') {
+				GotoPos(SourcePath(pkg, n), line - 1);
+				if(line2 > line)
+					editor.SetSelection(editor.GetPos64(line - 1), editor.GetPos64(line2));
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 bool Ide::GotoPosition(const String& cs)
 {
 	String f;
@@ -72,19 +93,7 @@ bool Ide::GotoPosition(const String& cs)
 	if(!line)
 		return false;
 	f.Replace("\\", "/");
-	const Workspace& wspc = GetIdeWorkspace();
-	for(int i = 0; i < wspc.GetCount(); i++) {
-		const Package& pk = wspc.GetPackage(i);
-		String pkg = wspc[i];
-		for(String n : pk.file) {
-			String pf = PosFn(pkg, n);
-			int q = f.GetCount() - pf.GetCount() - 1;
-			if(pf == f || q >= 0 && f.EndsWith(PosFn(pkg, n)) && f[q] == '/') {
-				GotoPos(SourcePath(pkg, n), line - 1);
-				return true;
-			}
-		}
-	}
+	GotoPosition(f, line);
 	return false;
 }
 
