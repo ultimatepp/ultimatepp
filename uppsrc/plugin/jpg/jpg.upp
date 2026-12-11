@@ -10,7 +10,7 @@ uses
 
 uses(WIN32 WIC) plugin/wic;
 
-library(!WIC) jpeg;
+library(!WIC | !WIN32) jpeg;
 
 external_dependency(VCPKG !WIC) libjpeg-turbo;
 

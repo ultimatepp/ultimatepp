@@ -11,7 +11,7 @@ uses
 
 uses(WIN32 WIC) plugin/wic;
 
-library(!WIC) "tiff lzma jpeg";
+library(!WIC | !WIN32) "tiff lzma jpeg";
 
 library(PORTABLE_HYBRID !WIC) "jbig Lerc webp sharpyuv";
 
@@ -37,3 +37,4 @@ file
 	tif.h,
 	tifupp.cpp,
 	Copying;
+
