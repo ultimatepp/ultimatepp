@@ -1544,9 +1544,6 @@ bool SBOMContext::GatherOwnPackages()
 			}
 
 			m.licenses << Nvl(pk.license_id, "BSD-2-Clause");
-			
-			for(const OptItem& u : pk.uses)
-				AddDependency(m, PkgName(u.text));
 		}
 
 		// Effective WHEN keys: manager/platform keys for the TARGET, plus the
@@ -1571,6 +1568,10 @@ bool SBOMContext::GatherOwnPackages()
 		        keyset.FindAdd("SHARED");
 		}
 
+		for(const OptItem& u : pk.uses)
+		    if(MatchWhen(u.when, keyset.GetKeys()))
+		        AddDependency(cs[own_ci[i]], PkgName(u.text));
+    
 		for(String fn : pk.file) {
 			String file = SourcePath(n, fn);
 			String name = GetFileName(file);
