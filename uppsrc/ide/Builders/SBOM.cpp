@@ -1549,16 +1549,27 @@ bool SBOMContext::GatherOwnPackages()
 				AddDependency(m, PkgName(u.text));
 		}
 
-		// Effective WHEN keys: host/manager keys + this package's resolved config.
+		// Effective WHEN keys: manager/platform keys for the TARGET, plus the
+		// target-relevant flags. On Windows targets PackageConfig() must not be used.
 		Index<String> keyset;
-		for(const String& k : dep_keys)
-			keyset.FindAdd(k);
-
+		for(const String& k : dep_keys)             // "VCPKG" "WIN32" on win_target
+		    keyset.FindAdd(k);
+		
 		Index<String> cfg;
-		if(!win_target)
-			cfg = mk.PackageConfig(wspc, i, bm, mk.mainconfigparam, host, builder);
-		for(int ci = 0; ci < cfg.GetCount(); ci++)
-			keyset.FindAdd(cfg[ci]);
+		if(!win_target) {
+		    cfg = mk.PackageConfig(wspc, i, bm, mk.mainconfigparam, host, builder);
+		    for(const String& k : cfg.GetKeys())
+		        keyset.FindAdd(k);
+		}
+		else {
+		    // Windows target (native or cross): builder key + main-config flags.
+		    keyset.FindAdd(bm.Get("BUILDER", "GCC"));
+		    for(String f : SplitFlags(mk.mainconfigparam, i == 0, wspc.GetAllAccepts(i)))
+		        if(f.GetCount())
+		            keyset.FindAdd(f);
+		    if(link_mode == LINK_DYNAMIC)
+		        keyset.FindAdd("SHARED");
+		}
 
 		for(String fn : pk.file) {
 			String file = SourcePath(n, fn);
