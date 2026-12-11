@@ -2244,19 +2244,6 @@ Array<SBOMComponent> MakeBuild::CreateSBOMComponents(const String& triplet, Gate
 	return ctx.CreateSBOMComponents(progress);
 }
 
-/*Array<SBOMComponent> MakeBuild::CreateSBOMComponents(const String& triplet, Gate<int, int> progress)
-{
-	Host host;
-	CreateHost(host);
-	One<Builder> b = CreateBuilder(&host);
-	if(!b)
-		return Array<SBOMComponent>();
-
-	const Workspace& wspc = GetIdeWorkspace();
-	SBOMContext ctx(*this, triplet, wspc, host, *b);
-	return ctx.CreateSBOMComponents(progress);
-}
-*/
 String MakeBuild::CreateSBOM(const String& triplet, int mode)
 {
 	return CreateSBOM(CreateSBOMComponents(triplet), mode);
