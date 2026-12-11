@@ -1544,9 +1544,6 @@ bool SBOMContext::GatherOwnPackages()
 			}
 
 			m.licenses << Nvl(pk.license_id, "BSD-2-Clause");
-			
-			for(const OptItem& u : pk.uses)
-				AddDependency(m, PkgName(u.text));
 		}
 
 		// Effective WHEN keys: manager/platform keys for the TARGET, plus the
@@ -1571,6 +1568,10 @@ bool SBOMContext::GatherOwnPackages()
 		        keyset.FindAdd("SHARED");
 		}
 
+		for(const OptItem& u : pk.uses)
+		    if(MatchWhen(u.when, keyset.GetKeys()))
+		        AddDependency(cs[own_ci[i]], PkgName(u.text));
+    
 		for(String fn : pk.file) {
 			String file = SourcePath(n, fn);
 			String name = GetFileName(file);
@@ -2226,7 +2227,6 @@ Array<SBOMComponent> SBOMContext::CreateSBOMComponents(Gate<int, int>& progress)
 }
 
 // Entry Points — delegate to SBOMContext
-
 Array<SBOMComponent> MakeBuild::CreateSBOMComponents(const String& triplet, Gate<int, int> progress)
 {
 	Host host;
@@ -2235,8 +2235,12 @@ Array<SBOMComponent> MakeBuild::CreateSBOMComponents(const String& triplet, Gate
 	if(!b)
 		return Array<SBOMComponent>();
 
-	const Workspace& wspc = GetIdeWorkspace();
-	SBOMContext ctx(*this, triplet, wspc, host, *b);
+	Workspace ws;
+	Index<String> keys = PackageConfig(GetIdeWorkspace(), 0, GetMethodVars(method),
+	                                   mainconfigparam, host, *b);
+	ws.Scan(GetMain(), keys.GetKeys());
+
+	SBOMContext ctx(*this, triplet, ws, host, *b);
 	return ctx.CreateSBOMComponents(progress);
 }
 
