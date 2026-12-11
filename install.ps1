@@ -101,7 +101,7 @@ if (-not (Test-Step "mingit")) {
 if (-not (Test-Step "clang")) {
     if (-not (Test-Path (Join-Path $clang "bin\clang++.exe"))) {
         $archive = Join-Path $state "llvm-mingw.zip"
-        $url = "https://github.com/User0755/llvm-mingw/releases/download/nightly/llvm-mingw-nightly-ucrt-$llvmArch.zip"
+        $url = "https://github.com/ultimatepp/llvm-mingw/releases/download/nightly/llvm-mingw-nightly-ucrt-$llvmArch.zip"
         Invoke-WebRequest -Uri $url -OutFile $archive
         $stage = Join-Path $state "llvm_stage"
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stage
