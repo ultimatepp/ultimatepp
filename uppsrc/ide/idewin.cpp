@@ -781,7 +781,7 @@ Ide::Ide()
 	ai_new.Width(Zx(60));
 	ai_new << [this] { AINew(); };
 	ai_model << [this] { AIModel(); };
-	ai_model.Width(Zx(80));
+	ai_model.Width(Zx(140));
 	ai_list.AddFrame(ai_model);
 	ai_list.AddFrame(ai_new);
 	ai_list.Add(0, "");

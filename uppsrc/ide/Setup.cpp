@@ -371,6 +371,14 @@ void Ide::SetupFormat() {
 	DlSpellerLangs(edt.spellcheck_comments);
 	
 	web_search.Load();
+	ai.chatgpt_link.SetImage(IdeImg::Go_forward());
+	ai.chatgpt_link << [] {
+		LaunchWebBrowser("https://platform.openai.com/home");
+	};
+	ai.gemini_link.SetImage(IdeImg::Go_forward());
+	ai.gemini_link << [] {
+		LaunchWebBrowser("https://aistudio.google.com/api-keys");
+	};
 	
 	assist.std_cpp.Add(14, "C++ 14")
 	              .Add(17, "C++ 17")

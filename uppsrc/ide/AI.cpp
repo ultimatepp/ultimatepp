@@ -13,31 +13,59 @@ bool DocEditEnter::Key(dword key, int count)
 	return DocEdit::Key(findarg(key, K_CTRL|K_ENTER, K_ALT|K_ENTER, K_SHIFT|K_ENTER) >= 0 ? K_ENTER : key, count);
 }
 
+int Ide::GetCurrentModel() const
+{
+	for(String model : Split(gemini_models, ';'))
+		if(TrimBoth(model) == current_ai_model)
+			return GEMINI;
+	return CHATGPT;
+}
+
 void Ide::AI_Start(const String& instructions, const String& prompt, const String& prev_id)
 {
+#ifdef _DEBUG
+//	HttpRequest::Trace();
+#endif
+
+	ai_input_tokens = ai_cached_tokens = ai_output_tokens = ai_thought_tokens = 0;
+
 	ai_http.NewRequest();
-	ai_http.Url("https://api.openai.com/v1/responses")
-	       .Header("Authorization", "Bearer " + chatgpt_key)
-	       .Timeout(0);
+	ai_http.Timeout(0);
 
 	Upp::Json request;
-	request("model", current_ai_model)
-	       ("prompt_cache_key", "experimental_query")
-	       ("instructions", instructions)
-	       ("input", prompt)
-	       ("max_output_tokens", 100000)
-	       ("background", true);
+	if(GetCurrentModel() == GEMINI) {
+		ai_http.Url("https://generativelanguage.googleapis.com/v1beta/interactions?key="
+		            + UrlEncode(gemini_key));
 
-	if(prev_id.GetCount())
-		request("previous_response_id", prev_id);
-	
+		request("model", current_ai_model)
+		       ("system_instruction", instructions)
+		       ("input", prompt);
+
+		if(prev_id.GetCount())
+			request("previous_interaction_id", prev_id);
+	}
+	else {
+		ai_http.Url("https://api.openai.com/v1/responses")
+		       .Header("Authorization", "Bearer " + chatgpt_key);
+
+		request("model", current_ai_model)
+		       ("prompt_cache_key", "experimental_query")
+		       ("instructions", instructions)
+		       ("input", prompt)
+		       ("max_output_tokens", 100000)
+		       ("background", true);
+
+		if(prev_id.GetCount())
+			request("previous_response_id", prev_id);
+	}
+
 	ai_http.ContentType("application/json").Post(request);
-	
+
 	ai_error.Clear();
 	ai_result.Clear();
 	ai_working = true;
 	ai_stop = false;
-	
+
 	AI_Do();
 }
 
@@ -61,52 +89,76 @@ bool Ide::AI_Do()
 	}
 
 	ai_responseText = ai_http.GetContent();
+	LDUMP(ai_responseText);
 	ai_responseJson = ParseJSON(ai_responseText);
+
+	bool gemini = GetCurrentModel() == GEMINI;
 	ai_responseId = AsString(ai_responseJson["id"]);
 	ai_working = false;
-	String status = ~ai_responseJson["status"];
-
-	if(findarg(status, "queued", "in_progress") >= 0) {
-		ai_http.NewRequest();
-		ai_http.Url("https://api.openai.com/v1/responses/" + ai_responseId)
-		       .Header("Authorization", "Bearer " + chatgpt_key)
-		       .Timeout(0);
-		ai_working = true;
-		return false;
-	}
-
-	if(status != "completed") {
-		ai_error << "Response did not complete. Status: " << status
-		         << ", error: " << ai_responseJson["error"];
-		return true;
-	}
 
 	if(!IsNull(ai_responseJson["error"])) {
-		ai_error << "OpenAI API error: " << ~ai_responseJson["error"]["message"];
+		ai_error << (gemini ? "Gemini API error: " : "OpenAI API error: ")
+		         << ~ai_responseJson["error"]["message"];
 		return true;
 	}
 
-	for(Value item : ai_responseJson["output"])
-		if(AsString(item["type"]) == "message") {
-			Value content = item["content"];
-			for(Value part : content) {
-				if(part["type"] == "output_text")
-					ai_result << part["text"];
-			}
+	if(!gemini) {
+		String status = ~ai_responseJson["status"];
+		if(findarg(status, "queued", "in_progress") >= 0) {
+			ai_http.NewRequest();
+			ai_http.Url("https://api.openai.com/v1/responses/" + ai_responseId)
+			       .Header("Authorization", "Bearer " + chatgpt_key)
+			       .Timeout(0);
+			ai_working = true;
+			return false;
 		}
+
+		if(status != "completed") {
+			ai_error << "Response did not complete. Status: " << status
+			         << ", error: " << ai_responseJson["error"];
+			return true;
+		}
+
+		for(Value item : ai_responseJson["output"])
+			if(AsString(item["type"]) == "message") {
+				Value content = item["content"];
+				for(Value part : content)
+					if(part["type"] == "output_text")
+						ai_result << part["text"];
+			}
+	}
+	else {
+		bool has_text = false;
+		for(Value step : ai_responseJson["steps"])
+			if(AsString(step["type"]) == "model_output")
+				for(Value part : step["content"])
+					if(AsString(part["type"]) == "text") {
+						ai_result << AsString(part["text"]);
+						has_text = true;
+					}
+		if(!has_text)
+			ai_error << "Gemini interaction did not contain text output";
+	}
 
 	Value usage = ai_responseJson["usage"];
 	if(!IsNull(usage)) {
-		Value inputDetails = usage["input_tokens_details"];
 		auto Get = [&](Value v) -> int {
 			return IsNumber(v) ? (int)v : 0;
 		};
-		int in = Get(usage["input_tokens"]);
-		ai_cached_tokens = Get(inputDetails["cached_tokens"]);
-		ai_input_tokens += in - ai_cached_tokens;
-		ai_output_tokens += Get(usage["output_tokens"]);
+		if(gemini) {
+			ai_cached_tokens = Get(usage["total_cached_tokens"]);
+			ai_input_tokens += max(0, Get(usage["total_input_tokens"]) - ai_cached_tokens);
+			ai_output_tokens += Get(usage["total_output_tokens"]);
+			ai_thought_tokens += Get(usage["total_thought_tokens"]);
+		}
+		else {
+			Value inputDetails = usage["input_tokens_details"];
+			ai_cached_tokens = Get(inputDetails["cached_tokens"]);
+			ai_input_tokens += Get(usage["input_tokens"]) - ai_cached_tokens;
+			ai_output_tokens += Get(usage["output_tokens"]);
+		}
 	}
-	
+
 	return true;
 }
 
@@ -114,14 +166,16 @@ String Ide::general_instructions = R"(
 	You are a C++ code assistant. You receive a map of source files and header summaries.
 	You may receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range.
 	You may recieve a ⚡CURRENT_PACKAGE marker identifying a directory that contains multiple source files.
-	If the request specifies "package" (e.g. Review the package), you are supposed to review all the files in the directory.
-	The map and marker tell you where to look; they do not establish what the source code says.
 	
 	1. Identify the task.
 	Follow the target named or implied by the user. Otherwise, use ⚡CURRENT_FILE and its indicated line or range.
 	A request such as “explain” means “explain the code at this location.”
 	Use the enclosing declaration, statement, or function as needed.
 	Do not ask for clarification when the target is reasonably clear.
+	If the request specifies "package" (e.g. Review package), you are supposed to process all the files in the CURRENT_PACKAGE directory.
+	If the request sepcifies "file" (e.g. Document file), you are supposed to process entire CURRENT_FILE.
+	If the request sepcifies "pos" or "position" or "cursor" or "selection" (e.g. Explain pos), the scope of work should be limited to cursor line or a line range.
+	The map and marker tell you where to look; they do not establish what the source code says.
 	
 	2. Issue retrieval commands yourself.
 	The user gives you a task. YOU issue retrieval commands. The host reads your command and returns the result.
@@ -189,6 +243,8 @@ String Ide::general_instructions = R"(
 
 		
 	8. Always end every reply with a concise 🏷 summary line. Summary should have less than 30 characters.
+	
+	9. Before suggesting C++ code, check the enclosing scope for name hiding and verify the exact framework API. Prefer concise, idiomatic C++/U++ expressions over unnecessary scaffolding.
 )";
 
 bool Ide::AI_DoMore()
@@ -525,16 +581,17 @@ String Ide::AIResult()
 	while(qtf.TrimEnd("&]"))
 		qtf << ']';
 */	
-	Value usage = ai_responseJson["usage"];
-	if(!IsNull(usage)) {
-		Value inputDetails = usage["input_tokens_details"];
+	if(ai_output_tokens + ai_cached_tokens + ai_input_tokens + ai_thought_tokens) {
 		auto Fmt = [&](int n) -> String {
 			return n > 9999 ? String() << (n >> 10) << "K"
 		                    : String() << n;
 		};
 		qtf << "[0 Tokens [@g cached: " << Fmt(ai_cached_tokens) << "]"
 		    << ", in: " << Fmt(ai_input_tokens)
-		    << ", [@r out: " << Fmt(ai_output_tokens) << "]]&&";
+		    << ", [@r out: " << Fmt(ai_output_tokens) << "]";
+		if(ai_thought_tokens)
+		    qtf << ", [@B thought: " << Fmt(ai_thought_tokens) << "]";
+		qtf << "]&&";
 	}
 
 #ifdef _DEBUG
@@ -670,6 +727,7 @@ void Ide::AINew()
 	ai_file.Clear();
 	ai_chat_id = AsString(Uuid::Create());
 	AIAppendOutput(Null);
+	ai_model.Enable();
 }
 
 String AiChatFilename(const String& id)
@@ -745,12 +803,15 @@ void Ide::SyncAIModels()
 			if(model.GetCount())
 				ai_model.Add(model);
 		}
-	if(gemini_key.GetCount())
+	if(gemini_key.GetCount()) {
+		if(ai_model.GetCount())
+			ai_model.AddSeparator();
 		for(String model : Split(gemini_models, ';')) {
 			model = TrimBoth(model);
 			if(model.GetCount())
 				ai_model.Add(model);
 		}
+	}
 	
 	if(ai_model.HasKey(current_ai_model))
 		ai_model <<= current_ai_model;
@@ -758,6 +819,7 @@ void Ide::SyncAIModels()
 		ai_model.GoBegin();
 		AIModel();
 	}
+	ai_model.Enable(IsNull(ai_prev));
 }
 
 void Ide::AIModel()
