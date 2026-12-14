@@ -4,7 +4,7 @@ topic "QTF - Quixotic Text Format";
 [a83;*R6 $$3,0#31310162474203024125188417583966:caption]
 [H4;b83;*4 $$4,0#07864147445237544204411237157677:title]
 [b42;a42;ph2 $$5,5#45413000475342174754091244180557:text]
-[b83;*+117 $$6,6#1546C2CD4112BAB0A26C534D6F11ED13:subtitle]
+[b83;*+117 $$6,6#1546c2cd4112bab0a26c534d6f11ed13:subtitle]
 [2 $$0,0#00000000000000000000000000000000:Default]
 [{_}%EN-US 
 [s3; QTF `- Quixotic Text Format&]
@@ -175,7 +175,18 @@ umber][@(128.0.255) )]&]
 :: [s0; [C@(128.0.255) `-`|]]
 :: [s0; Tabulator]
 :: [s0;%- [%%C@(128.0.255) `@`$][%%*C@(0.0.255) hex][C@(128.0.255) ;]]
-:: [s0; Unicode character as hexadecimal number.]}}&]
+:: [s0; Unicode character as hexadecimal number.]
+::^ [s0; [C@(128.0.255) `@`@`@]]
+::= [s0; Hard reset. The parser ends the current text part, restores 
+its initial formatting, and clears the formatting stack. Use 
+`@`@`@ between independently generated QTF fragments when you 
+can’t guarantee that the first fragment closes all its `[ formatting 
+groups. Any groups left open before the marker are discarded; 
+a `] after it must still match a `[ opened after the marker. 
+&]
+[s0; If parsing encounters an error, it skips ahead to the next `@`@`@ 
+and resumes there. The overall parse result still indicates failure, 
+but recovered content is retained.]}}&]
 [s0; &]
 [s6;:2`_4: 2.4 Character and paragraph formatting&]
 [s0; &]

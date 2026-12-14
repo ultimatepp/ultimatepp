@@ -90,26 +90,42 @@ class RichQtfParser {
 	void       EndPart();
 
 	void       Cat(int chr);
+	void       ResetFormat();
 
 public:
 	struct Exc {};
 
 	RichText target;
 
-	void     Parse(const char *qtf, int accesskey);
+	bool     Parse(const char *qtf, int accesskey);
 
 	RichQtfParser(void *context);
 };
 
 void init_s_nodeqtf();
 
-RichQtfParser::RichQtfParser(void *context_)
-: context(context_)
+void RichQtfParser::ResetFormat()
 {
+	text.Clear();
+	paragraph.part.Clear();
+	table.Clear();
+	tablepart = RichTable();
+	istable = false;
+	oldtab = false;
+	breakpage = false;
+	format = PFormat();
 	format.Face(Font::ARIAL);
 	format.Height(100);
 	format.charset = GetDefaultCharset();
 	format.language = 0;
+	fstack.Clear();
+	SetFormat();
+}
+
+RichQtfParser::RichQtfParser(void *context_)
+: context(context_)
+{
+	ResetFormat();
 	breakpage = false;
 	istable = false;
 	oldtab = false;
@@ -343,18 +359,24 @@ void RichQtfParser::ReadObject()
 	paragraph.Cat(obj, format);
 }
 
-int NoLow(int c) {
-	return (byte)c >= 32 ? c : 0;
-}
-
 void RichQtfParser::Error(const char *s) {
 	RichPara::CharFormat ef;
 	(Font&) ef = Arial(84).Bold().Underline();
 	ef.ink = Red;
 	WString e;
 	e << "ERROR: " << s;
-	if(*term)
-		e << ": " << Filter(String(term, min<int>((int)strlen(term), 20)), NoLow).ToWString();
+	if(*term) {
+		String error_text;
+		const char *s = term;
+		while(error_text.GetCount() < 20 && *s) {
+			if(s[0] == '@' && s[1] == '@' && s[2] == '@')
+				break;
+			if((byte)*s >= 32)
+				error_text.Cat(*s);
+			s++;
+		}
+		e << ": " << error_text.ToWString();
+	}
 	else
 		e << ".";
 	paragraph.Cat(e, ef);
@@ -582,450 +604,477 @@ int GetRichTextScreenStdFontHeight()
 	return gh;
 }
 
-void RichQtfParser::Parse(const char *qtf, int _accesskey)
+bool RichQtfParser::Parse(const char *qtf, int _accesskey)
 {
 	accesskey = _accesskey;
+	bool ok = true;
 	term = qtf;
-	while(*term) {
-		if(Key('[')) {
-			Flush();
-			fstack.Add(format);
-			for(;;) {
-				int c = *term;
-				if(!c)
-					Error("Unexpected end of text");
-				term++;
-				if(c == ' ' || c == '\n') break;
-				switch(c) {
-				case 's': {
-					Uuid id;
-					c = *term;
-					if(Key('\"') || Key('\''))
-						id = target.GetStyleId(GetText(c));
-					else {
-						int i = ReadNumber();
-						if(i >= 0 && i < styleid.GetCount())
-							id = styleid[i];
-						else
-							id = RichStyle::GetDefaultId();
+reset:
+	try {
+		while(*term) {
+			if(Key('[')) {
+				Flush();
+				fstack.Add(format);
+				for(;;) {
+					if(term[0] == '@' && term[1] == '@' && term[2] == '@') {
+						term += 3;
+						EndPart();
+						ResetFormat();
+						goto reset;
 					}
-					const RichStyle& s = target.GetStyle(id);
-					bool p = format.newpage;
-					int lng = format.language;
-					(RichPara::Format&) format = s.format;
-					format.styleid = id;
-					format.language = lng;
-					format.newpage = p;
-					break;
-				}
-				case '/': format.Italic(!format.IsItalic()); break;
-				case '*': format.Bold(!format.IsBold()); break;
-				case '_': format.Underline(!format.IsUnderline()); break;
-				case 'T': format.NonAntiAliased(!format.IsNonAntiAliased()); break;
-				case 'M': format.NoColor(!format.IsNoColor()); break;
-				case '-': format.Strikeout(!format.IsStrikeout()); break;
-				case 'c': format.capitals = !format.capitals; break;
-				case 'd': format.dashed = !format.dashed; break;
-				case '`': format.sscript = format.sscript == 1 ? 0 : 1; break;
-				case ',': format.sscript = format.sscript == 2 ? 0 : 2; break;
-				case '^': format.link = GetText('^'); break;
-				case 'I': format.indexentry = ToUtf32(GetText(';')); break;
-				case '+': format.Height(GetNumber()); break;
-				case '@': format.ink = GetColor(); break;
-				case '$': format.paper = GetColor(); break;
-				case 'A': format.Face(Font::ARIAL); break;
-				case 'R': format.Face(Font::ROMAN); break;
-				case 'C': format.Face(Font::COURIER); break;
-				case 'G': format.Face(Font::STDFONT); break;
-				case 'S':
-#ifdef PLATFORM_WIN32
-					format.Face(Font::SYMBOL);
-#endif
-					break;
-				case '.': {
-					int n = GetNumber();
-					if(n >= Font::GetFaceCount())
-						Error("Invalid face number");
-					format.Face(n); break;
-				}
-				case '!': {
-						String fn = GetText('!');
-						int i = Font::FindFaceNameIndex(fn);
-						if(i < 0)
-							i = Font::ARIAL;
-						format.Face(i);
-					}
-					break;
-				case '{': {
-						String cs = GetText('}');
-						if(cs.GetLength() == 1) {
-							int c = *cs;
-							if(c == '_')
-								format.charset = CHARSET_UTF8;
-							if(c >= '0' && c <= '8')
-								format.charset = c - '0' + CHARSET_WIN1250;
-							if(c >= 'A' && c <= 'Z')
-								format.charset = c - '0' + CHARSET_ISO8859_1;
-						}
-						else {
-							for(int i = 0; i < CharsetCount(); i++)
-								if(stricmp(CharsetName(i), cs) == 0) {
-									format.charset = i;
-									break;
-								}
-						}
-						break;
-					}
-				case '%': {
-						String h;
-						if(*term == '-') {
-							format.language = 0;
-							term++;
-						}
-						else
-						if(*term == '%') {
-							format.language = LNG_ENGLISH;
-							term++;
-						}
-						else {
-							while(*term && h.GetLength() < 5)
-								h.Cat(*term++);
-							format.language = LNGFromText(h);
-						}
-						break;
-					}
-				case 'g':
-					format.Face(Font::STDFONT);
-					format.Height(GetRichTextScreenStdFontHeight());
-					break;
-				default:
-					if(c >= '0' && c <= '9') {
-						format.Height(QTFFontHeight[c - '0']);
-						break;
-					}
+					int c = *term;
+					if(!c)
+						Error("Unexpected end of text");
+					term++;
+					if(c == ' ' || c == '\n') break;
 					switch(c) {
-					case ':': format.label = GetText(':'); break;
-					case '<': format.align = ALIGN_LEFT; break;
-					case '>': format.align = ALIGN_RIGHT; break;
-					case '=': format.align = ALIGN_CENTER; break;
-					case '#': format.align = ALIGN_JUSTIFY; break;
-					case 'l': format.lm = GetNumber(); break;
-					case 'r': format.rm = GetNumber(); break;
-					case 'i': format.indent = GetNumber(); break;
-					case 'b': format.before = GetNumber(); break;
-					case 'a': format.after = GetNumber(); break;
-					case 'P': format.newpage = !format.newpage; break;
-					case 'F': format.firstonpage = !format.firstonpage; break;
-					case 'k': format.keep = !format.keep; break;
-					case 'K': format.keepnext = !format.keepnext; break;
-					case 'H': format.ruler = GetNumber(); break;
-					case 'h': format.rulerink = GetColor(); break;
-					case 'L': format.rulerstyle = GetNumber(); break;
-					case 'Q': format.orphan = !format.orphan; break;
-					case 'n': format.before_number = GetText(';'); break;
-					case 'm': format.after_number = GetText(';'); break;
-					case 'N': {
-						memset8(format.number, 0, sizeof(format.number));
-						format.reset_number = false;
-						int i = 0;
-						while(i < 8) {
-							int c;
-							if(Key('-'))
-								c = RichPara::NUMBER_NONE;
+					case 's': {
+						Uuid id;
+						c = *term;
+						if(Key('\"') || Key('\''))
+							id = target.GetStyleId(GetText(c));
+						else {
+							int i = ReadNumber();
+							if(i >= 0 && i < styleid.GetCount())
+								id = styleid[i];
 							else
-							if(Key('1'))
-								c = RichPara::NUMBER_1;
-							else
-							if(Key('0'))
-								c = RichPara::NUMBER_0;
-							else
-							if(Key('a'))
-								c = RichPara::NUMBER_a;
-							else
-							if(Key('A'))
-								c = RichPara::NUMBER_A;
-							else
-							if(Key('i'))
-								c = RichPara::NUMBER_i;
-							else
-							if(Key('I'))
-								c = RichPara::NUMBER_I;
-							else
-								break;
-							format.number[i++] = c;
+								id = RichStyle::GetDefaultId();
 						}
-						if(Key('!'))
-							format.reset_number = true;
+						const RichStyle& s = target.GetStyle(id);
+						bool p = format.newpage;
+						int lng = format.language;
+						(RichPara::Format&) format = s.format;
+						format.styleid = id;
+						format.language = lng;
+						format.newpage = p;
 						break;
 					}
-					case 'o': format.bullet = RichPara::BULLET_ROUND;
-					          format.indent = 150; break;
-					case 'O':
-						if(Key('_'))
-							format.bullet = RichPara::BULLET_NONE;
-						else {
-							int c = *term++;
-							if(!c)
-								Error("Unexpected end of text");
-							format.bullet =
-							                c == '1' ? RichPara::BULLET_ROUNDWHITE :
-							                c == '2' ? RichPara::BULLET_BOX :
-							                c == '3' ? RichPara::BULLET_BOXWHITE :
-							                c == '9' ? RichPara::BULLET_TEXT :
-							                           RichPara::BULLET_ROUND;
+					case '/': format.Italic(!format.IsItalic()); break;
+					case '*': format.Bold(!format.IsBold()); break;
+					case '_': format.Underline(!format.IsUnderline()); break;
+					case 'T': format.NonAntiAliased(!format.IsNonAntiAliased()); break;
+					case 'M': format.NoColor(!format.IsNoColor()); break;
+					case '-': format.Strikeout(!format.IsStrikeout()); break;
+					case 'c': format.capitals = !format.capitals; break;
+					case 'd': format.dashed = !format.dashed; break;
+					case '`': format.sscript = format.sscript == 1 ? 0 : 1; break;
+					case ',': format.sscript = format.sscript == 2 ? 0 : 2; break;
+					case '^': format.link = GetText('^'); break;
+					case 'I': format.indexentry = ToUtf32(GetText(';')); break;
+					case '+': format.Height(GetNumber()); break;
+					case '@': format.ink = GetColor(); break;
+					case '$': format.paper = GetColor(); break;
+					case 'A': format.Face(Font::ARIAL); break;
+					case 'R': format.Face(Font::ROMAN); break;
+					case 'C': format.Face(Font::COURIER); break;
+					case 'G': format.Face(Font::STDFONT); break;
+					case 'S':
+	#ifdef PLATFORM_WIN32
+						format.Face(Font::SYMBOL);
+	#endif
+						break;
+					case '.': {
+						int n = GetNumber();
+						if(n >= Font::GetFaceCount())
+							Error("Invalid face number");
+						format.Face(n); break;
+					}
+					case '!': {
+							String fn = GetText('!');
+							int i = Font::FindFaceNameIndex(fn);
+							if(i < 0)
+								i = Font::ARIAL;
+							format.Face(i);
 						}
 						break;
-					case 'p':
-						switch(*term++) {
-						case 0:   Error("Unexpected end of text");
-						case 'h': format.linespacing = RichPara::LSP15; break;
-						case 'd': format.linespacing = RichPara::LSP20; break;
-						case 'w': format.linespacing = RichPara::LSP115; break;
-						default:  format.linespacing = RichPara::LSP10;
-						}
-						break;
-					case 't':
-						if(*term == 'P') {
-							term++;
-							format.newhdrftr = true;
-							format.header_qtf = GetText2('^', '^');
-							format.footer_qtf = GetText2('^', '^');
-						}
-						else
-						if(IsDigit(*term))
-							format.tabsize = ReadNumber();
-						break;
-					case '~': {
-							if(Key('~'))
-								format.tab.Clear();
-							else {
-								RichPara::Tab tab;
-								Key('<');
-								if(Key('>'))
-									tab.align = ALIGN_RIGHT;
-								if(Key('='))
-									tab.align = ALIGN_CENTER;
-								if(Key('.'))
-									tab.fillchar = 1;
-								if(Key('-'))
-									tab.fillchar = 2;
-								if(Key('_'))
-									tab.fillchar = 3;
-								int rightpos = Key('>') ? RichPara::TAB_RIGHTPOS : 0;
-								tab.pos = rightpos | ReadNumber();
-								format.tab.Add(tab);
+					case '{': {
+							String cs = GetText('}');
+							if(cs.GetLength() == 1) {
+								int c = *cs;
+								if(c == '_')
+									format.charset = CHARSET_UTF8;
+								if(c >= '0' && c <= '8')
+									format.charset = c - '0' + CHARSET_WIN1250;
+								if(c >= 'A' && c <= 'Z')
+									format.charset = c - '0' + CHARSET_ISO8859_1;
 							}
+							else {
+								for(int i = 0; i < CharsetCount(); i++)
+									if(stricmp(CharsetName(i), cs) == 0) {
+										format.charset = i;
+										break;
+									}
+							}
+							break;
 						}
+					case '%': {
+							String h;
+							if(*term == '-') {
+								format.language = 0;
+								term++;
+							}
+							else
+							if(*term == '%') {
+								format.language = LNG_ENGLISH;
+								term++;
+							}
+							else {
+								while(*term && h.GetLength() < 5)
+									h.Cat(*term++);
+								format.language = LNGFromText(h);
+							}
+							break;
+						}
+					case 'g':
+						format.Face(Font::STDFONT);
+						format.Height(GetRichTextScreenStdFontHeight());
 						break;
 					default:
-						continue;
+						if(c >= '0' && c <= '9') {
+							format.Height(QTFFontHeight[c - '0']);
+							break;
+						}
+						switch(c) {
+						case ':': format.label = GetText(':'); break;
+						case '<': format.align = ALIGN_LEFT; break;
+						case '>': format.align = ALIGN_RIGHT; break;
+						case '=': format.align = ALIGN_CENTER; break;
+						case '#': format.align = ALIGN_JUSTIFY; break;
+						case 'l': format.lm = GetNumber(); break;
+						case 'r': format.rm = GetNumber(); break;
+						case 'i': format.indent = GetNumber(); break;
+						case 'b': format.before = GetNumber(); break;
+						case 'a': format.after = GetNumber(); break;
+						case 'P': format.newpage = !format.newpage; break;
+						case 'F': format.firstonpage = !format.firstonpage; break;
+						case 'k': format.keep = !format.keep; break;
+						case 'K': format.keepnext = !format.keepnext; break;
+						case 'H': format.ruler = GetNumber(); break;
+						case 'h': format.rulerink = GetColor(); break;
+						case 'L': format.rulerstyle = GetNumber(); break;
+						case 'Q': format.orphan = !format.orphan; break;
+						case 'n': format.before_number = GetText(';'); break;
+						case 'm': format.after_number = GetText(';'); break;
+						case 'N': {
+							memset8(format.number, 0, sizeof(format.number));
+							format.reset_number = false;
+							int i = 0;
+							while(i < 8) {
+								int c;
+								if(Key('-'))
+									c = RichPara::NUMBER_NONE;
+								else
+								if(Key('1'))
+									c = RichPara::NUMBER_1;
+								else
+								if(Key('0'))
+									c = RichPara::NUMBER_0;
+								else
+								if(Key('a'))
+									c = RichPara::NUMBER_a;
+								else
+								if(Key('A'))
+									c = RichPara::NUMBER_A;
+								else
+								if(Key('i'))
+									c = RichPara::NUMBER_i;
+								else
+								if(Key('I'))
+									c = RichPara::NUMBER_I;
+								else
+									break;
+								format.number[i++] = c;
+							}
+							if(Key('!'))
+								format.reset_number = true;
+							break;
+						}
+						case 'o': format.bullet = RichPara::BULLET_ROUND;
+						          format.indent = 150; break;
+						case 'O':
+							if(Key('_'))
+								format.bullet = RichPara::BULLET_NONE;
+							else {
+								int c = *term++;
+								if(!c)
+									Error("Unexpected end of text");
+								format.bullet =
+								                c == '1' ? RichPara::BULLET_ROUNDWHITE :
+								                c == '2' ? RichPara::BULLET_BOX :
+								                c == '3' ? RichPara::BULLET_BOXWHITE :
+								                c == '9' ? RichPara::BULLET_TEXT :
+								                           RichPara::BULLET_ROUND;
+							}
+							break;
+						case 'p':
+							switch(*term++) {
+							case 0:   Error("Unexpected end of text");
+							case 'h': format.linespacing = RichPara::LSP15; break;
+							case 'd': format.linespacing = RichPara::LSP20; break;
+							case 'w': format.linespacing = RichPara::LSP115; break;
+							default:  format.linespacing = RichPara::LSP10;
+							}
+							break;
+						case 't':
+							if(*term == 'P') {
+								term++;
+								format.newhdrftr = true;
+								format.header_qtf = GetText2('^', '^');
+								format.footer_qtf = GetText2('^', '^');
+							}
+							else
+							if(IsDigit(*term))
+								format.tabsize = ReadNumber();
+							break;
+						case '~': {
+								if(Key('~'))
+									format.tab.Clear();
+								else {
+									RichPara::Tab tab;
+									Key('<');
+									if(Key('>'))
+										tab.align = ALIGN_RIGHT;
+									if(Key('='))
+										tab.align = ALIGN_CENTER;
+									if(Key('.'))
+										tab.fillchar = 1;
+									if(Key('-'))
+										tab.fillchar = 2;
+									if(Key('_'))
+										tab.fillchar = 3;
+									int rightpos = Key('>') ? RichPara::TAB_RIGHTPOS : 0;
+									tab.pos = rightpos | ReadNumber();
+									format.tab.Add(tab);
+								}
+							}
+							break;
+						default:
+							continue;
+						}
 					}
 				}
-			}
-			SetFormat();
-		}
-		else
-		if(Key(']')) {
-			Flush();
-			if(fstack.GetCount()) {
-				format = fstack.Top();
-				fstack.Drop();
+				SetFormat();
 			}
 			else
-				Error("Unmatched ']'");
-		}
-		else
-		if(Key2('{')) {
-			if(oldtab)
-				Error("{{ in ++ table");
-			if(text.GetLength() || paragraph.GetCount())
-				EndPart();
-			table.Add();
-			int r = IsDigit(*term) ? ReadNumber() : 1;
-			Table().AddColumn(r);
-			while(Key(':'))
-				Table().AddColumn(ReadNumber());
-			if(breakpage) {
-				RichTable& tab = Table();
-				RichTable::Format tabformat = tab.GetFormat();
-				tabformat.newpage = true;
-				tab.SetFormat(tabformat);
-				breakpage = false;
-			}
-			TableFormat();
-			SetFormat();
-		}
-		else
-		if(Key2('}')) {
-			if(oldtab)
-				Error("}} in ++ table");
-			FinishTable();
-		}
-		else
-		if(Key2('+'))
-			if(oldtab)
-				FinishOldTable();
-			else {
+			if(Key(']')) {
 				Flush();
+				if(fstack.GetCount()) {
+					format = fstack.Top();
+					fstack.Drop();
+				}
+				else
+					Error("Unmatched ']'");
+			}
+			else
+			if(Key2('{')) {
+				if(oldtab)
+					Error("{{ in ++ table");
 				if(text.GetLength() || paragraph.GetCount())
 					EndPart();
-				Tab& b = table.Add();
-				b.rown.Add(0);
-				b.hspan = 1;
-				b.Old();
-				oldtab = true;
+				table.Add();
+				int r = IsDigit(*term) ? ReadNumber() : 1;
+				Table().AddColumn(r);
+				while(Key(':'))
+					Table().AddColumn(ReadNumber());
+				if(breakpage) {
+					RichTable& tab = Table();
+					RichTable::Format tabformat = tab.GetFormat();
+					tabformat.newpage = true;
+					tab.SetFormat(tabformat);
+					breakpage = false;
+				}
+				TableFormat();
+				SetFormat();
 			}
-		else
-		if(Key2('|'))
-			FinishCell();
-		else
-		if(Key2('-')) {
-			FinishCell();
-			table.Top().rown.Add(0);
-		}
-		else
-		if(Key2(':')) {
-			if(!oldtab)
-				FinishCell();
-			TableFormat(oldtab);
-		}
-		else
-		if(Key2('^')) {
-			EndPart();
-			breakpage = true;
-		}
-		else
-		if(Key2('@')) {
-			ReadObject();
-		}
-		else
-		if(Key2('@', '$')) {
-			String xu;
-			while(isxdigit(*term))
-				xu.Cat(*term++);
-			int c = stou(~xu, NULL, 16);
-			if(c >= 32)
-				Cat(c);
-			if(*term == ';')
-				term++;
-			SetFormat();
-		}
-		else
-		if(Key2('^', 'H'))
-			target.SetHeaderQtf(GetText2('^', '^'));
-		else
-		if(Key2('^', 'F'))
-			target.SetFooterQtf(GetText2('^', '^'));
-		else
-		if(Key2('{', ':')) {
-			Flush();
-			String field = GetText(':');
-			String param = GetText(':');
-			Id fid(field);
-			if(RichPara::fieldtype().Find(fid) >= 0)
-				paragraph.Cat(fid, param, format);
-			Key('}');
-		}
-		else
-		if(Key('&')) {
-			SetFormat();
-			EndPart();
-		}
-		else
-		if(Key2('$')) {
-			Flush();
-			int i = GetNumber();
-			Uuid id;
-			RichStyle style;
-			style.format = format;
-			if(Key(','))
-				stylenext.At(i, 0) = GetNumber();
 			else
-				stylenext.At(i, 0) = i;
-			if(Key('#')) {
+			if(Key2('}')) {
+				if(oldtab)
+					Error("}} in ++ table");
+				FinishTable();
+			}
+			else
+			if(Key2('+'))
+				if(oldtab)
+					FinishOldTable();
+				else {
+					Flush();
+					if(text.GetLength() || paragraph.GetCount())
+						EndPart();
+					Tab& b = table.Add();
+					b.rown.Add(0);
+					b.hspan = 1;
+					b.Old();
+					oldtab = true;
+				}
+			else
+			if(Key2('|'))
+				FinishCell();
+			else
+			if(Key2('-')) {
+				FinishCell();
+				table.Top().rown.Add(0);
+			}
+			else
+			if(Key2(':')) {
+				if(!oldtab)
+					FinishCell();
+				TableFormat(oldtab);
+			}
+			else
+			if(Key2('^')) {
+				EndPart();
+				breakpage = true;
+			}
+			else
+			if(term[0] == '@' && term[1] == '@' && term[2] == '@') {
+				term += 3;
+				EndPart();
+				ResetFormat();
+				SetFormat();
+			}
+			else
+			if(Key2('@')) {
+			}
+			else
+			if(Key2('@', '$')) {
 				String xu;
 				while(isxdigit(*term))
 					xu.Cat(*term++);
-				if(xu.GetLength() != 32)
-					Error("Invalid UUID !");
-				id = ScanUuid(xu);
-			}
-			else
-				if(i)
-					id = Uuid::Create();
-				else
-					id = RichStyle::GetDefaultId();
-			if(Key(':'))
-				style.name = GetText(']');
-			if(fstack.GetCount()) {
-				format = fstack.Top();
-				fstack.Drop();
-			}
-			target.SetStyle(id, style);
-			styleid.At(i, RichStyle::GetDefaultId()) = id;
-			if(id == RichStyle::GetDefaultId()) {
-				bool p = format.newpage;
-				int lng = format.language;
-				(RichPara::Format&) format = style.format;
-				format.styleid = id;
-				format.language = lng;
-				format.newpage = p;
-			}
-		}
-		else
-		if(*term == '_') {
-			SetFormat();
-			text.Cat(160);
-			term++;
-		}
-		else
-		if(Key2('-', '|')) {
-			SetFormat();
-			text.Cat(9);
-		}
-		else
-		if(*term == '\1') {
-			if(istable)
-				EndPart();
-			SetFormat();
-			const char *b = ++term;
-			for(; *term && *term != '\1'; term++)
-				if((byte)*term < 32) {
-					text.Cat(ToUnicode(b, (int)(term - b), format.charset));
-					if(*term == '\n')
-						EndPart();
-					if(*term == '\t')
-						text.Cat(9);
-					b = term + 1;
-				}
-			text.Cat(ToUnicode(b, (int)(term - b), format.charset));
-			if(*term == '\1')
-				term++;
-		}
-		else {
-			if(!Key('`')) Key('\\');
-			if((byte)*term >= ' ') {
+				int c = stou(~xu, NULL, 16);
+				if(c >= 32)
+					Cat(c);
+				if(*term == ';')
+					term++;
 				SetFormat();
-				do {
-					if(istable)
-						EndPart();
-					if(format.charset == CHARSET_UTF8) {
-						bool ok = true;
-						wchar c = FetchUtf8(term, ok);
-						if(ok)
-							Cat(c);
-						else
-							Error("Invalid UTF-8 sequence");
-					}
-					else
-						Cat(ToUnicode((byte)*term++, format.charset));
-				}
-				while((byte)*term >= 128 || s_nodeqtf[(byte)*term]);
 			}
 			else
-			if(*term)
+			if(Key2('^', 'H'))
+				target.SetHeaderQtf(GetText2('^', '^'));
+			else
+			if(Key2('^', 'F'))
+				target.SetFooterQtf(GetText2('^', '^'));
+			else
+			if(Key2('{', ':')) {
+				Flush();
+				String field = GetText(':');
+				String param = GetText(':');
+				Id fid(field);
+				if(RichPara::fieldtype().Find(fid) >= 0)
+					paragraph.Cat(fid, param, format);
+				Key('}');
+			}
+			else
+			if(Key('&')) {
+				SetFormat();
+				EndPart();
+			}
+			else
+			if(Key2('$')) {
+				Flush();
+				int i = GetNumber();
+				Uuid id;
+				RichStyle style;
+				style.format = format;
+				if(Key(','))
+					stylenext.At(i, 0) = GetNumber();
+				else
+					stylenext.At(i, 0) = i;
+				if(Key('#')) {
+					String xu;
+					while(isxdigit(*term))
+						xu.Cat(*term++);
+					if(xu.GetLength() != 32)
+						Error("Invalid UUID !");
+					id = ScanUuid(xu);
+				}
+				else
+					if(i)
+						id = Uuid::Create();
+					else
+						id = RichStyle::GetDefaultId();
+				if(Key(':'))
+					style.name = GetText(']');
+				if(fstack.GetCount()) {
+					format = fstack.Top();
+					fstack.Drop();
+				}
+				target.SetStyle(id, style);
+				styleid.At(i, RichStyle::GetDefaultId()) = id;
+				if(id == RichStyle::GetDefaultId()) {
+					bool p = format.newpage;
+					int lng = format.language;
+					(RichPara::Format&) format = style.format;
+					format.styleid = id;
+					format.language = lng;
+					format.newpage = p;
+				}
+			}
+			else
+			if(*term == '_') {
+				SetFormat();
+				text.Cat(160);
 				term++;
+			}
+			else
+			if(Key2('-', '|')) {
+				SetFormat();
+				text.Cat(9);
+			}
+			else
+			if(*term == '\1') {
+				if(istable)
+					EndPart();
+				SetFormat();
+				const char *b = ++term;
+				for(; *term && *term != '\1'; term++)
+					if((byte)*term < 32) {
+						text.Cat(ToUnicode(b, (int)(term - b), format.charset));
+						if(*term == '\n')
+							EndPart();
+						if(*term == '\t')
+							text.Cat(9);
+						b = term + 1;
+					}
+				text.Cat(ToUnicode(b, (int)(term - b), format.charset));
+				if(*term == '\1')
+					term++;
+			}
+			else {
+				if(!Key('`')) Key('\\');
+				if((byte)*term >= ' ') {
+					SetFormat();
+					do {
+						if(istable)
+							EndPart();
+						if(format.charset == CHARSET_UTF8) {
+							bool ok = true;
+							wchar c = FetchUtf8(term, ok);
+							if(ok)
+								Cat(c);
+							else
+								Error("Invalid UTF-8 sequence");
+						}
+						else
+							Cat(ToUnicode((byte)*term++, format.charset));
+					}
+					while((byte)*term >= 128 || s_nodeqtf[(byte)*term]);
+				}
+				else
+				if(*term)
+					term++;
+			}
 		}
+	}
+	catch(Exc) {
+		ok = false;
+		const char *p = term;
+		while(*p && !(p[0] == '@' && p[1] == '@' && p[2] == '@'))
+			p++;
+		if(!*p)
+			return false;
+		term = p;
+		ResetFormat();
+		goto reset;
 	}
 	if(oldtab)
 		FinishOldTable();
@@ -1034,28 +1083,21 @@ void RichQtfParser::Parse(const char *qtf, int _accesskey)
 			FinishTable();
 	EndPart();
 	FlushStyles();
+	return ok;
 }
 
 bool ParseQTF(RichText& txt, const char *qtf, int accesskey, void *context)
 {
 	RichQtfParser p(context);
-	try {
-		p.Parse(qtf, accesskey);
-	}
-	catch(RichQtfParser::Exc) {
-		return false;
-	}
+	bool ok = p.Parse(qtf, accesskey);
 	txt = pick(p.target);
-	return true;
+	return ok;
 }
 
 RichText ParseQTF(const char *qtf, int accesskey, void *context)
 {
 	RichQtfParser p(context);
-	try {
-		p.Parse(qtf, accesskey);
-	}
-	catch(RichQtfParser::Exc) {}
+	p.Parse(qtf, accesskey);
 	return pick(p.target);
 }
 
