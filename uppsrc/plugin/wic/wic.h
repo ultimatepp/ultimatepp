@@ -104,6 +104,9 @@ public:
 class WICTIFEncoder : public WICStreamEncoder {
 public:
 	WICTIFEncoder(int bpp = 24);
+
+	// plugin/tif TIFEncoder::Bpp() parity.
+	WICTIFEncoder& Bpp(int b)            { bpp = b; return *this; }
 };
 
 class WICBMPEncoder : public WICStreamEncoder {
@@ -128,7 +131,7 @@ public:
 	// query writer ("/commentext/TextEntry"); this WIC build accepts the
 	// write but does not serialize it into the GIF - if Microsoft fixes
 	// the codec, comments start working with no change here.
-	WICGIFEncoder& IgnoreAlpha()          { return *this; }
+	WICGIFEncoder& IgnoreAlpha(bool ia = true) { return *this; }
 	WICGIFEncoder& Comment(const String& c) { comment = c; return *this; }
 };
 
