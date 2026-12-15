@@ -105,6 +105,34 @@ static const char *sWICPFName(const GUID& g)
 	return "other";
 }
 
+// Bit depth of a WIC pixel format, i.e. the SOURCE depth of a frame
+// before any conversion to the 32bppBGRA decode target. Used by GetInfo
+// for parity with the traditional plugins, which report the source
+// depth (24 for a 24-bpp BMP/PNG, 8 for 8-bpp gray, ...). 0 = unknown.
+static int sWICNativeBpp(const GUID& g)
+{
+	if(IsEqualGUID(g, GUID_WICPixelFormat1bppIndexed))    return 1;
+	if(IsEqualGUID(g, GUID_WICPixelFormat2bppIndexed))    return 2;
+	if(IsEqualGUID(g, GUID_WICPixelFormat4bppIndexed))    return 4;
+	if(IsEqualGUID(g, GUID_WICPixelFormat8bppIndexed))    return 8;
+	if(IsEqualGUID(g, GUID_WICPixelFormatBlackWhite))     return 1;
+	if(IsEqualGUID(g, GUID_WICPixelFormat2bppGray))        return 2;
+	if(IsEqualGUID(g, GUID_WICPixelFormat4bppGray))        return 4;
+	if(IsEqualGUID(g, GUID_WICPixelFormat8bppGray))        return 8;
+	if(IsEqualGUID(g, GUID_WICPixelFormat16bppGray))       return 16;
+	if(IsEqualGUID(g, GUID_WICPixelFormat16bppBGR555))     return 16;
+	if(IsEqualGUID(g, GUID_WICPixelFormat16bppBGR565))     return 16;
+	if(IsEqualGUID(g, GUID_WICPixelFormat24bppBGR))        return 24;
+	if(IsEqualGUID(g, GUID_WICPixelFormat24bppRGB))        return 24;
+	if(IsEqualGUID(g, GUID_WICPixelFormat32bppBGR))       return 32;
+	if(IsEqualGUID(g, GUID_WICPixelFormat32bppBGRA))      return 32;
+	if(IsEqualGUID(g, GUID_WICPixelFormat32bppRGB))       return 32;
+	if(IsEqualGUID(g, GUID_WICPixelFormat32bppRGBA))      return 32;
+	if(IsEqualGUID(g, GUID_WICPixelFormat48bppRGB))       return 48;
+	if(IsEqualGUID(g, GUID_WICPixelFormat64bppRGBA))      return 64;
+	return 0;
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // WICGuard - process-lifetime COM / WIC factory bootstrap
 
@@ -367,6 +395,17 @@ static const int  WIC_GK_RasterTypeGeoKey    = 1025;
 static const int  WIC_GK_GeographicTypeGeoKey = 2048;
 static const int  WIC_GK_ProjectedCSTypeGeoKey = 3072;
 
+// Value -> ValueArray extraction for the compound type. Value::Get<ValueArray>()
+// routes through Value::To<T>(), which asserts on VALUEARRAY_V/VALUEMAP_V in
+// debug builds (Core/Value.hpp: compound types must use their converting
+// constructors instead). Guarded: a Value that is not a ValueArray maps to
+// an empty one, so hostile/malformed payloads keep working instead of
+// throwing ValueTypeError.
+static ValueArray WicAsValueArray(const Value& v)
+{
+	return v.GetType() == VALUEARRAY_V ? ValueArray(v) : ValueArray();
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // WICRaster::Data - multi-frame WIC decoder; serves the active page's rows
 // as 32bppBGRA (= U++ RGBA layout on Windows).
@@ -384,7 +423,7 @@ public:
 	                             // stream - it must outlive dec (paging)
 	HGLOBAL            hg;      // backing store of pis, freed with it
 
-	Data() { dec = NULL; pis = NULL; hg = NULL; page_count = 0; page_index = 0; alpha = false; md_loaded = false; ifd_parsed = false; Zero(cont); aspect = 0; ibpp = 0; dots = Size(0, 0); }
+	Data() { dec = NULL; pis = NULL; hg = NULL; page_count = 0; page_index = 0; alpha = false; md_loaded = false; ifd_parsed = false; Zero(cont); aspect = 0; ibpp = 0; dots = Size(0, 0); fpf = GUID_WICPixelFormatDontCare; }
 	int                page_count;
 	int                page_index;
 	Array<PageInfo>    pages;
@@ -411,6 +450,7 @@ public:
 	int                      aspect;   // GIF: aspect ratio * 1000, 0 = undefined
 	int                      ibpp;     // indexed bit depth of the active page (0 = not indexed)
 	Size                     dots;     // DPI-derived dot size of the active page (0,0 = none)
+	GUID                     fpf;      // native WIC pixel format of the active page (GetInfo bpp)
 
 	Value QueryMeta(const String& fullpath);   // direct WIC query, used for
 	                                           // tags the enumerator can't list
@@ -623,6 +663,7 @@ bool WICRaster::Data::DecodeFrame(int page)
 		HRESULT ffhr = frame->GetPixelFormat(&fpf);
 		if(FAILED(ffhr))
 			WICTRACE("framepixfmt", ffhr);
+		this->fpf = fpf;   // native format of this page (GetInfo reports its bpp)
 		int bpp = 0;
 		if(SUCCEEDED(ffhr)) {
 			if(IsEqualGUID(fpf, GUID_WICPixelFormat8bppIndexed))      bpp = 8;
@@ -929,7 +970,7 @@ bool WICRaster::Data::WicGeoLookup(const String& id, Value& out) const
 
 	if(id == "epsg") {
 		if(gkd && gkd->type == 3 && gkd->count >= 4 && (gkd->count % 4) == 0) {
-			ValueArray kv = gkd->value.Get<ValueArray>();
+			ValueArray kv = WicAsValueArray(gkd->value);
 			for(int i = 4; i + 3 < kv.GetCount(); i += 4) {
 				int key = (int)kv[i];
 				int loc = (int)kv[i + 1];
@@ -965,7 +1006,7 @@ bool WICRaster::Data::WicGeoLookup(const String& id, Value& out) const
 			orientation = (int)ort->value;
 		bool pixel_is_area = true;
 		if(gkd && gkd->type == 3 && gkd->count >= 4 && (gkd->count % 4) == 0) {
-			ValueArray kv = gkd->value.Get<ValueArray>();
+			ValueArray kv = WicAsValueArray(gkd->value);
 			for(int i = 4; i + 3 < kv.GetCount(); i += 4)
 				if((int)kv[i] == 1025) {   // GTRasterTypeGeoKey
 					pixel_is_area = (int)kv[i + 3] == 1;   // RasterPixelIsArea
@@ -978,7 +1019,7 @@ bool WICRaster::Data::WicGeoLookup(const String& id, Value& out) const
 			// ModelTransformation is a 4x4 stored row-major; the 2D part
 			// lives in elements [0],[1],[4],[5] with translations [3],[7]
 			// (tif reads the same layout as data[3],data[0],data[1]...).
-			ValueArray mv = mt->value.Get<ValueArray>();
+			ValueArray mv = WicAsValueArray(mt->value);
 			gm[0] = (double)mv[3];
 			gm[1] = (double)mv[0];
 			gm[2] = (double)mv[1];
@@ -987,8 +1028,8 @@ bool WICRaster::Data::WicGeoLookup(const String& id, Value& out) const
 			gm[5] = (double)mv[5];
 		}
 		else {
-			ValueArray tv = tp->value.Get<ValueArray>();
-			ValueArray sv = ps->value.Get<ValueArray>();
+			ValueArray tv = WicAsValueArray(tp->value);
+			ValueArray sv = WicAsValueArray(ps->value);
 			double dx = (double)sv[0];
 			double dy = -abs((double)sv[1]);
 			gm[0] = (double)tv[3] - (double)tv[0] * dx;
@@ -1042,7 +1083,7 @@ bool WICRaster::Data::WicGeoLookup(const String& id, Value& out) const
 	if(id.StartsWith("GK") && gkd && gkd->type == 3 && gkd->count >= 4 && (gkd->count % 4) == 0) {
 		int want = ScanInt(id.Mid(2));
 		if(want > 0) {
-			ValueArray kv = gkd->value.Get<ValueArray>();
+			ValueArray kv = WicAsValueArray(gkd->value);
 			const WicIFDTag *gd = ifd.Find(pi, WIC_TIF_GeoDoubleParams);
 			const WicIFDTag *ga = ifd.Find(pi, WIC_TIF_GeoAsciiParams);
 			for(int i = 4; i + 3 < kv.GetCount(); i += 4) {
@@ -1064,7 +1105,7 @@ bool WICRaster::Data::WicGeoLookup(const String& id, Value& out) const
 					return false;
 				}
 				if(gd && gd->type == 12) {          // index into GeoDoubleParams
-					ValueArray dv = gd->value.Get<ValueArray>();
+					ValueArray dv = WicAsValueArray(gd->value);
 					if(off < dv.GetCount()) {
 						out = dv[off];
 						return true;
@@ -1096,7 +1137,7 @@ bool WICRaster::Data::WicPageKeyLookup(const String& id, Value& out) const
 			if(t && t->count >= 1) {
 				if(t->count == 1) out = t->value;
 				else {
-					ValueArray va = t->value.Get<ValueArray>();
+					ValueArray va = WicAsValueArray(t->value);
 					if(va.GetCount()) out = va[0];
 				}
 				return true;
@@ -1252,8 +1293,8 @@ bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
 			out = (double)num / (double)(den ? den : 1);
 			return true;
 		}
-		if(rv.Is<ValueArray>() && rv.Get<ValueArray>().GetCount() == 2) {
-			ValueArray a = rv.Get<ValueArray>();
+		if(rv.Is<ValueArray>() && ValueArray(rv).GetCount() == 2) {
+			ValueArray a = WicAsValueArray(rv);
 			if(!a[0].Is<double>() && !a[0].Is<int>())
 				return false;
 			double num = (double)a[0];
@@ -1293,9 +1334,8 @@ bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
 		hit = Tag(id == "GPSLatitude" ? 2 : 4, rv);
 		if(hit) {
 			// Three RATIONALs {num,den}: deg + min/60 + sec/3600
-			ValueArray a;
-			if(rv.Is<ValueArray>() && rv.Get<ValueArray>().GetCount() >= 6
-			   && (a = rv.Get<ValueArray>(), true)) {
+			if(rv.Is<ValueArray>() && ValueArray(rv).GetCount() >= 6) {
+				ValueArray a = WicAsValueArray(rv);
 				double d0, d1, d2;
 				if(RatVal(a[0], d0) && RatVal(a[1], d1) && RatVal(a[2], d2)) {
 					out = d0 + d1 / 60 + d2 / 3600;
@@ -1366,10 +1406,45 @@ Raster::Info WICRaster::GetInfo()
 	Info info;
 	if(data) {
 		info.kind = data->alpha ? IMAGE_ALPHA : IMAGE_OPAQUE;
-		// Honest bpp: indexed pages report their real index bit depth
-		// (GIF/BMP/palette PNG), everything else decodes to 32bppBGRA.
-		info.bpp = data->ibpp ? data->ibpp : 32;
-		info.colors = data->ibpp ? (1 << data->ibpp) : 0;
+		// Source-depth parity with the traditional plugins (their GetInfo
+		// reports the depth the FILE stores, not the decode target):
+		//   indexed pages -> index bit depth (GIF/palette BMP/PNG/TIFF),
+		//   gray TIFF     -> BitsPerSample * SamplesPerPixel via our own
+		//                    IFD parser (WIC promotes 1-bps gray to 8-bpp
+		//                    gray internally, the IFD keeps the truth),
+		//   everything else -> the native WIC pixel format's depth
+		//   (24 for 24-bpp BMP/PNG/JPEG baseline, 32 for RGBA PNG, ...).
+		if(data->ibpp) {
+			info.bpp = data->ibpp;
+			info.colors = 1 << data->ibpp;
+		}
+		else {
+			int bpp = 0;
+			if(IsEqualGUID(data->cont, GUID_ContainerFormatTiff) && data->ifd_parsed) {
+				// BitsPerSample (258, default 1) x SamplesPerPixel (277,
+				// default 1) from our own IFD parse: WIC promotes 1-bps
+				// gray to 8-bpp gray internally, the IFD keeps the truth.
+				int pi = data->page_index < data->ifd.ifds.GetCount() ? data->page_index : 0;
+				const WicIFDTag *tb = data->ifd.Find(pi, 258);
+				const WicIFDTag *ts = data->ifd.Find(pi, 277);
+				int b = 1, s = ts ? (int)ts->value : 1;
+				if(tb) {
+					if(tb->count == 1)
+						b = (int)tb->value;
+					else {
+						ValueArray bv = WicAsValueArray(tb->value);
+						if(bv.GetCount())
+							b = (int)bv[0];
+					}
+				}
+				if(b > 0 && s > 0 && b * s <= 64)
+					bpp = b * s;
+			}
+			if(!bpp)
+				bpp = sWICNativeBpp(data->fpf);
+			info.bpp = bpp ? bpp : 32;
+			info.colors = 0;
+		}
 		// dots == size when the container recorded no resolution (tif
 		// convention); otherwise computed in DecodeFrame from WIC DPI.
 		info.dots = data->dots;
@@ -1589,7 +1664,7 @@ void WICRaster::EnumMetaData(Vector<String>& id_list)
 		}
 		const WicIFDTag *gkd = data->ifd.Find(data->page_index, WIC_TIF_GeoKeyDirectory);
 		if(gkd && gkd->type == 3 && gkd->count >= 4 && (gkd->count % 4) == 0) {
-			ValueArray kv = gkd->value.Get<ValueArray>();
+			ValueArray kv = WicAsValueArray(gkd->value);
 			for(int i = 4; i + 3 < kv.GetCount(); i += 4)
 				id_list.Add("GK" + AsString((int)kv[i]));
 		}

@@ -92,6 +92,8 @@ public:
 	// IMAGE_MASK have no WIC knob (documented deviation: WIC never writes
 	// interlaced PNGs, tRNS is codec-owned).
 	WICPNGEncoder(int bpp_);
+
+	WICPNGEncoder& Bpp(int b)            { bpp = b; return *this; }
 };
 
 class WICJPGEncoder : public WICStreamEncoder {
