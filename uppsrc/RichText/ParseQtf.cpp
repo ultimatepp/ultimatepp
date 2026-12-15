@@ -933,8 +933,8 @@ reset:
 				SetFormat();
 			}
 			else
-			if(Key2('@')) {
-			}
+			if(Key2('@'))
+				ReadObject();
 			else
 			if(Key2('@', '$')) {
 				String xu;

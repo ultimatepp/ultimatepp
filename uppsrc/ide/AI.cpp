@@ -607,13 +607,15 @@ String Ide::AIResult()
 			return n > 9999 ? String() << (n >> 10) << "K"
 		                    : String() << n;
 		};
-		qtf << "[0 [^+" << reply_id << "^ copy ] "
-		    << "     Tokens [@g cached: " << Fmt(ai_cached_tokens) << "]"
+		qtf << "[:." << reply_id << ": "
+		    << "[1 Tokens [@g cached: " << Fmt(ai_cached_tokens) << "]"
 		    << ", in: " << Fmt(ai_input_tokens)
 		    << ", [@r out: " << Fmt(ai_output_tokens) << "]";
 		if(ai_thought_tokens)
 		    qtf << ", [@B thought: " << Fmt(ai_thought_tokens) << "]";
-		qtf << "]&&";
+		qtf << "     [^+" << reply_id << "^ `[copy reply`]]"
+		    << "]&&";
+		LDUMP(reply_id);
 	}
 
 #ifdef _DEBUG
@@ -668,7 +670,10 @@ void Ide::AILink(const String& link)
 	if(*link == '+') {
 		String id = link.Mid(1);
 		int q1 = ai_qtf.FindAfter("[:" + id + ": ");
-		int q2 = ai_qtf.Find("[0 [^+" + id);
+		int q2 = ai_qtf.Find("[:." + id);
+		LDUMP(id);
+		LDUMP(q1);
+		LDUMP(q2);
 		if(q1 >= 0 && q1 < q2) {
 			ClearClipboard();
 			AppendClipboard(ParseQTF(ai_qtf.Mid(q1, q2 - q1)));
