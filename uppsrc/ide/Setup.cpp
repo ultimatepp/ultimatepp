@@ -371,17 +371,20 @@ void Ide::SetupFormat() {
 	DlSpellerLangs(edt.spellcheck_comments);
 	
 	web_search.Load();
+	ai.chatgpt_link.SetImage(IdeImg::Go_forward());
+	ai.chatgpt_link << [] {
+		LaunchWebBrowser("https://platform.openai.com/home");
+	};
+	ai.gemini_link.SetImage(IdeImg::Go_forward());
+	ai.gemini_link << [] {
+		LaunchWebBrowser("https://aistudio.google.com/api-keys");
+	};
 	
 	assist.std_cpp.Add(14, "C++ 14")
 	              .Add(17, "C++ 17")
 	              .Add(20, "C++ 20")
 	              .Add(23, "C++ 23")
 	;
-	
-	ai.kind <<= 0;
-
-	ai.kind.Add(CHATGPT, "ChatGPT");
-	ai.kind.Add(GEMINI, "Gemini");
 	
 	ide.wayland.Hide();
 #ifdef GUI_GTK
@@ -476,9 +479,10 @@ void Ide::SetupFormat() {
 		(ide.valgrind, valgrind_options)
 		(ide.update_icon, macos_update_icon)
 		
-		(ai.kind, ai_kind)
-		(ai.model, ai_model)
-		(ai.key, ai_key)
+		(ai.chatgpt_key, chatgpt_key)
+		(ai.chatgpt_models, chatgpt_models)
+		(ai.gemini_key, gemini_key)
+		(ai.gemini_models, gemini_models)
 	;
 	
 #ifdef PLATFORM_WIN32
@@ -530,15 +534,6 @@ void Ide::SetupFormat() {
 		f2.Set(def.font2);
 	};
 
-	ai.kind << [&] {
-		ai.model.ClearList();
-		for(String s : Split(get_i((int)~ai.kind, // todo add more
-		                     "gpt-6-luna",
-		                     "gemini-3.5-flash-lite"), ';'))
-			ai.model.AddList(s);
-	};
-	
-	ai.kind.WhenAction();
 	
 	for(;;) {
 		int c = dlg.Run();
@@ -612,6 +607,7 @@ void Ide::SetupFormat() {
 	FileSetTime(ConfigFile("version"), ToTime(~ide.showtimeafter));
 	FinishConfig();
 	SaveConfig();
+	SyncAIModels();
 	
 	auto v = GetAllChSkins();
 	Ctrl::SetSkin(v[clamp(chstyle, 0, v.GetCount() - 1)].a);

@@ -249,15 +249,31 @@ bool HasCrs(const String& path)
 
 void DiffDlg::Write()
 {
-	revert.Enable();
-	if(diff.right.IsSelection()) {
-		SaveFile(editfile, diff.Merge(true, HasCrs(editfile)));
-		Refresh();
+	auto SaveDiffFile = [&](const String& data) {
+		if(SaveFile(editfile, data))
+			return true;
+		Exclamation("Could not save file&[* \1" + editfile + "\1]");
+		return false;
+	};
+
+	if(!FileExists(editfile)) {
+		if(PromptYesNo("Do you want to overwrite&[* \1" + editfile + "\1] ?")
+		   && SaveDiffFile(extfile))
+			Close();
 		return;
 	}
-	if(PromptYesNo("Do you want to overwrite&[* " + DeQtf(editfile) + "] ?")) {
-		SaveFile(editfile, extfile);
-		Close();
+
+	if(diff.right.IsSelection()) {
+		revert.Enable();
+		if(SaveDiffFile(diff.Merge(true, HasCrs(editfile)))) {
+			Refresh();
+			return;
+		}
+		return;
+	}
+	if(PromptYesNo("Do you want to overwrite&[* \1" + editfile + "\1] ?")) {
+		if(SaveDiffFile(extfile))
+			Close();
 	}
 }
 
