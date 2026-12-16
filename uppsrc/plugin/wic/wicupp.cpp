@@ -778,6 +778,21 @@ bool WICRaster::Data::DecodeFrame(int page)
 					alpha = true;
 					break;
 				}
+			// U++ line convention is PREMULTIPLIED alpha (ImageBuffer docs;
+			// every traditional plugin delivers premultiplied RGBA - see
+			// plugin/png's SetRGBAStraight + RasterFormat::Read pipeline and
+			// its Premultiply() on palettes). WIC hands us STRAIGHT BGRA
+			// (32bppBGRA is straight; WIC's own alpha-premultiply formats
+			// are not exposed by the frame decoder). fmt below declares the
+			// buffer as already-premultiplied RGBA (fast path: Line::
+			// MakeRGBA returns the raw pointer untouched), so the conversion
+			// to the U++ convention must happen HERE, in place, on decoded
+			// frames that actually carry alpha. Premultiply(t, s, len) is U++
+			// 's own routine - bit-identical rounding to what consumers of
+			// plugin/png get, so parity holds on every pixel value.
+			// Opaque frames (the overwhelming majority) skip this loop.
+			if(alpha)
+				Premultiply(~pix, ~pix, (size_t)size.cx * size.cy);
 		}
 	}
 
