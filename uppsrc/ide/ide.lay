@@ -699,7 +699,7 @@ LAYOUT(SetupWebSearchTabLayout, 556, 200)
 	ITEM(Upp::Button, remove, SetLabel(t_("Remove engine")).RightPosZ(60, 100).TopPosZ(8, 23))
 END_LAYOUT
 
-LAYOUT(SetupAILayout, 500, 228)
+LAYOUT(SetupAILayout, 500, 248)
 	ITEM(Upp::Label, dv___0, SetLabel(t_("ChatGPT key")).LeftPosZ(4, 76).TopPosZ(8, 19))
 	ITEM(Upp::EditString, chatgpt_key, HSizePosZ(4, 4).TopPosZ(28, 19))
 	ITEM(Upp::Label, dv___2, SetLabel(t_("Models")).LeftPosZ(4, 40).TopPosZ(52, 19))
@@ -709,9 +709,9 @@ LAYOUT(SetupAILayout, 500, 228)
 	ITEM(Upp::Label, dv___6, SetLabel(t_("Models")).LeftPosZ(4, 40).TopPosZ(152, 19))
 	ITEM(Upp::EditString, gemini_models, HSizePosZ(4, 4).TopPosZ(172, 19))
 	ITEM(Upp::Label, dv___8, SetLabel(t_("Use ; to separate model names")).LeftPosZ(4, 168).TopPosZ(196, 19))
-	ITEM(Upp::Button, chatgpt_link, SetLabel(t_("Buy tokens")).RightPosZ(4, 80).TopPosZ(8, 19))
-	ITEM(Upp::Button, gemini_link, SetLabel(t_("Buy tokens")).RightPosZ(4, 80).TopPosZ(108, 19))
-	ITEM(Upp::Option, diagnostics, SetLabel(t_("Save diagnostic files")).LeftPosZ(180, 316).TopPosZ(196, 19))
+	ITEM(Upp::Button, chatgpt_link, SetLabel(t_("platform.openai.com")).RightPosZ(4, 140).TopPosZ(8, 19))
+	ITEM(Upp::Button, gemini_link, SetLabel(t_("aistudio.google.com")).RightPosZ(4, 140).TopPosZ(108, 19))
+	ITEM(Upp::Option, diagnostics, SetLabel(t_("AI diagnostics")).LeftPosZ(4, 316).BottomPosZ(5, 19))
 END_LAYOUT
 
 LAYOUT(GotoLayout, 796, 524)

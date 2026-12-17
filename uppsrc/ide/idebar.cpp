@@ -1139,6 +1139,7 @@ void Ide::SetBar()
 
 void Ide::SetMenuBar()
 {
+	menubar.NoAccelerators();
 #ifdef PLATFORM_COCOA
 	SetMainMenu(THISBACK(MainMenu));
 	menubar.Hide();

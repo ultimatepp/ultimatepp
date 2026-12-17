@@ -691,7 +691,7 @@ String Ide::AIResult()
 	return qtf;
 }
 
-void Ide::AIAppendOutput(const String& qtf, bool verbs)
+void Ide::AIAppendOutput(const String& qtf, bool verbs, bool scroll_end)
 {
 	static String marker = "[g:22f45c49b0aca767e9e620a6c0db9ab2: ";
 	int q = ai_qtf.Find(marker);
@@ -716,13 +716,15 @@ void Ide::AIAppendOutput(const String& qtf, bool verbs)
 		Verb("Explain");
 		ai_qtf << ", ";
 		Verb("Review");
-		ai_qtf << ", ";
-		Verb("Document");
-		if(error.GetCount())
+		if(error.GetCount()) {
+			ai_qtf << ", ";
 			ai_qtf << ", [^#Fix errors^ Fix errors]";
+		}
 	}
+	ai_fix_errors_shown = verbs && error.GetCount() > 0;
 	ai_output.SetQTF(ai_qtf);
-	ai_output.ScrollEnd();
+	if(scroll_end)
+		ai_output.ScrollEnd();
 }
 
 void Ide::AILink(const String& link)
@@ -864,8 +866,7 @@ bool Ide::LoadAIChat(const String& id)
 	SerializeAIChat(in);
 	if(in.IsError())
 		return false;
-	ai_output.SetQTF(ai_qtf);
-	ai_output.ScrollEnd();
+	AIAppendOutput(Null);
 	SetAILabel();
 	ai_working = false;
 	ai_processing_prompt = false;

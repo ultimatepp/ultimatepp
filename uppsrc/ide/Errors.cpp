@@ -580,6 +580,9 @@ void Ide::SyncErrorsMessage()
 		btabs.Set(error_tab_i, "Warnings (" + AsString(warning_count) + ")", SColorText());
 	else
 		btabs.Set(error_tab_i, "Errors", SColorText());
+	if(ai_pane.GetParent() && !ai_processing_prompt &&
+	   ai_fix_errors_shown != (error.GetCount() > 0))
+		AIAppendOutput(Null, true, false);
 }
 
 void Ide::ConsoleRunEnd()

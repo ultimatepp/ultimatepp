@@ -346,6 +346,7 @@ private:
 	Size         maxiconsize;
 	LookFrame    frame;
 	bool         nodarkadjust;
+	bool         accelerators;
 	bool         action_taken = false; // local menu resulted in action invoked (not cancel)
 
 #ifdef GUI_COCOA
@@ -417,6 +418,8 @@ public:
 	MenuBar& MaxIconSize(int n)                     { return MaxIconSize(Size(n, n)); }
 	Size     GetMaxIconSize() const                 { return maxiconsize; }
 	MenuBar& NoDarkAdjust(bool b = true)            { nodarkadjust = b; return *this; }
+	MenuBar& Accelerators(bool b);
+	MenuBar& NoAccelerators()                       { return Accelerators(false); }
 #ifdef GUI_COCOA
 	MenuBar& UppMenu()                              { host_bar.Clear(); return *this; }
 #endif

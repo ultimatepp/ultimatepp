@@ -1378,7 +1378,7 @@ public:
 	String   AIResult();
 	void     AILink(const String& link);
 	void     AIPrompt2(const String& prompt);
-	void     AIAppendOutput(const String& qtf, bool verbs = true);
+	void     AIAppendOutput(const String& qtf, bool verbs = true, bool scroll_end = true);
 	void     AIPane();
 	void     AIChat();
 	String   GetAIFileMap();
@@ -1398,6 +1398,7 @@ public:
 	void     AIModel();
 
 	bool                      ai_diagnostics = false;
+	bool                      ai_fix_errors_shown = false;
 	String                    chatgpt_key;
 	String                    chatgpt_models;
 	String                    gemini_key;

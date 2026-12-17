@@ -117,14 +117,20 @@ String MenuItemBase::GetDesc() const
 	return text;
 }
 
-dword  MenuItemBase::GetAccessKeys() const
+bool MenuItemBase::IsAccessKeyEnabled() const
 {
-	return AccessKeyBit(accesskey);
+	const MenuBar *bar = GetMenuBar();
+	return !bar || !bar->IsChild() || bar->IsPopUp() || bar->parentmenu || bar->accelerators;
 }
 
-void   MenuItemBase::AssignAccessKeys(dword used)
+dword MenuItemBase::GetAccessKeys() const
 {
-	if(!accesskey) {
+	return IsAccessKeyEnabled() ? AccessKeyBit(accesskey) : 0;
+}
+
+void MenuItemBase::AssignAccessKeys(dword used)
+{
+	if(IsAccessKeyEnabled() && !accesskey) {
 		accesskey = ChooseAccessKey(text, used);
 		used |= AccessKeyBit(accesskey);
 	}
@@ -168,7 +174,8 @@ void DrawMenuText(Draw& w, int x, int y, const String& s, Font f, bool enabled,
 void MenuItemBase::DrawMenuText(Draw& w, int x, int y, const String& s, Font f, bool enabled,
                                 bool hl, Color color, Color hlcolor)
 {
-	UPP::DrawMenuText(w, x, y, s, f, enabled, hl, VisibleAccessKeys() ? accesskey : 0,
+	UPP::DrawMenuText(w, x, y, s, f, enabled, hl,
+	                  VisibleAccessKeys() && IsAccessKeyEnabled() ? accesskey : 0,
 	                  color, hlcolor, InOpaqueBar());
 }
 
@@ -606,7 +613,7 @@ bool TopSubMenuItem::HotKey(dword key)
 {
 	if(BarCtrl::Scan(proc, key))
 		return true;
-	if(isenabled && (key == accel || CompareAccessKey(accesskey, key))) {
+	if(isenabled && (key == accel || IsAccessKeyEnabled() && CompareAccessKey(accesskey, key))) {
 		Pull();
 		return true;
 	}
