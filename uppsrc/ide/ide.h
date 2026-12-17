@@ -1394,6 +1394,7 @@ public:
 	void     AILoadList();
 	void     SyncAIModels();
 	int      GetCurrentModel() const;
+	bool      AI_IDExists(const String& id);
 	void     AIModel();
 
 	String                    chatgpt_key;
@@ -1433,7 +1434,9 @@ public:
 
 	void        AI_Start(const String& instructions, const String& prompt, const String& prev_id);
 	bool        AI_Do();
+	bool        AI_DoMore(const String& instructions);
 	bool        AI_DoMore();
+	void        AILog(const String& text);
 	void        AI(const String& instructions, const String& prompt, const String& prev_id, Progress& pi);
 
 	typedef   Ide CLASSNAME;

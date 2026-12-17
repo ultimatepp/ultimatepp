@@ -1,0 +1,4 @@
+plugin/glew/glew.h: Declares OpenGL types, constants, function pointers, and extension/version capability flags, exposing GLEW’s loader API for querying support and resolving core and extension entry points.
+plugin/glew/glxew.h: Declares X11 GLX types, constants, core and extension function pointers, and support flags. Provides initialization and extension-query APIs for managing OpenGL contexts, drawables, buffers, and synchronization.
+plugin/glew/wglew.h: Declares Windows WGL types, constants, extension function pointers, and support flags for context creation, pixel formats, pbuffers, swap control, GPU/video features, and more; includes initialization and extension-query APIs.
+plugin/glew/eglew.h: Declares EGL types, constants, core and extension function pointers, and availability flags across EGL 1.0–1.5. Covers display/context/surface management, synchronization, images, streams, platform integrations, and extension queries.

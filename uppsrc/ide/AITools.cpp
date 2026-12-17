@@ -6,8 +6,7 @@
 void Ide::AI(const String& instructions, const String& prompt, const String& prev_id, Progress& pi)
 {
 	AI_Start(instructions, prompt, prev_id);
-
-	while(!AI_DoMore())
+	while(!AI_DoMore(instructions))
 		if(pi.StepCanceled())
 			ai_stop = true;
 }
@@ -75,15 +74,14 @@ SummaryAIDlg::SummaryAIDlg()
 			if((Time)list.Get(i, 2) > (Time)list.Get(i, 4))
 				list.Set(i, 0, true);
 	};
-}
-
-String Ide::GetAISummaries()
-{
-	String summaries;
-	const Workspace& wspc = GetIdeWorkspace();
-	for(int i = 0; i < wspc.GetCount(); i++)
-		summaries << LoadFile(SourcePath(wspc[i], "summary.ai"));
-	return summaries;
+	
+	missing << [this] {
+		for(int i = 0; i < list.GetCount(); i++) {
+			String s = ~list.Get(i, 5);
+			if(IsNull(s) || s == "0 B")
+				list.Set(i, 0, true);
+		}
+	};
 }
 
 void Ide::AISummary()
@@ -94,50 +92,112 @@ void Ide::AISummary()
 		return;
 
 	const Workspace& wspc = GetIdeWorkspace();
+
+	if(!ai_pane.GetParent())
+		AIPane();
+
+	AINew();
 	
-	String instructions = general_instructions + R"(
+	ai_splitter.Zoom(1);
+	
+	String instructions = R"(
+		You receive a *MAP OF SOURCE FILES* with C++ names contained - this is not the task, only resource to accomplish it.
+		You recieve a *HEADER SUMMARIES* - this is not the task, only resource to accomplish it.
+
 		Provide a short summary of ⚡HEADER - about 200 characters.
-		Do not hesitate to check other files (implementation files, @includes,
+		Do not hesitate to check other files (implementation files, includes,
 		check the map for candidates) to improve your summary. If ⚡HEADER is missing,
-		do nothing. Do not repeat the header name in the summary."
+		do nothing. Do not repeat the header name in the summary.
+
+		If the source lines needed for the task are not present in the conversation, your entire next reply must be:
+		⚡GET file
+	
+		Replace file with the exact path from the map.
+		Emit exactly one raw, unformatted line: no indentation, quotation marks, Markdown, explanation, apology, or second command.
+		End the turn there. Do not say “I’ll check the file”; emit the command.
 	)";
 		
 	Progress pi("Initializing");
-		
-	AI(instructions, GetAIFileMap(), Null, pi);
 	
-	String base_id = ai_responseId;
+	String base_id;
 
 	for(int i = 0; i < dlg.list.GetCount(); i++) {
 		if(ai_error.GetCount())
 			break;
+
+		String prev_id = base_id;
+	
 		if(dlg.list.Get(i, 0)) {
 			int ii = dlg.list.Get(i, 6);
 			String n = wspc[ii];
 			const Package& pkg = wspc.GetPackage(ii);
 			
+			String npath = SourcePath(~dlg.list.Get(i, 1), "ai/summary.ai.txt");
 			String summary;
-			
-			for(int i = 0; i < pkg.GetCount(); i++) {
-				String hdr = n + "/" + pkg.file[i];
-				if(GetFileExt(hdr) == ".h") {
-					pi.SetText(hdr);
-					for(int retry = 0; retry < 3; retry++) {
-						AI(instructions, "\n⚡HEADER " + hdr, base_id, pi);
-						if(IsNull(ai_error))
-							break;
-					}
-					if(ai_result.GetCount())
-						summary << hdr << ": " << ai_result << "\n";
+			Index<String> done;
+			if(dlg.resume) {
+				FileIn in(npath);
+				while(!in.IsEof()) {
+					String l = in.GetLine();
+					if(l.StartsWith("🏷"))
+						continue;
+					summary << l << '\n';
+					int q = l.Find(':');
+					if(q >= 0)
+						done.FindAdd(TrimBoth(l.Mid(0, q)));
 				}
 			}
-			String npath = SourcePath(~dlg.list.Get(i, 1), "ai/summary.ai.txt");
-			RealizeDirectory(npath);
-			Upp::SaveFile(npath, summary);
+			DUMP(done);
+
+			for(int i = 0; i < pkg.GetCount(); i++) {
+				String hdr = n + "/" + pkg.file[i];
+				if(done.Find(hdr) < 0 && GetFileExt(hdr) == ".h") {
+					AILog("Processing " + hdr);
+					for(int retry = 0; retry < 10; retry++) {
+						if(IsNull(base_id)) {
+							Progress pi("Initializing");
+							AI(instructions, GetAIFileMap(), Null, pi);
+							prev_id = base_id = ai_responseId;
+						}
+						if(IsNull(base_id))
+							break;
+						pi.SetText(hdr);
+						AI(instructions, "\n⚡HEADER " + hdr, prev_id, pi);
+						if(IsNull(ai_error) || pi.Canceled())
+							break;
+						AILog(ai_error);
+						for(int n = 0; n < 100; n++) {
+							pi.SetText("Waiting for retry");
+							ProcessEvents();
+							if(pi.Canceled())
+								break;
+							Sleep(50);
+						}
+					}
+					if(ai_error.GetCount())
+						break;
+					if(ai_result.GetCount())
+						summary << hdr << ": " << ai_result << "\n";
+					int total_tokens = ai_input_tokens + ai_cached_tokens + ai_output_tokens + ai_thought_tokens;
+					AILog(String() << "context tokens: " << total_tokens);
+					if(total_tokens < 700000)
+						prev_id = ai_responseId; // just continue, should improve caching
+					else {
+						AILog("context restarted");
+						prev_id = base_id; // restore
+					}
+				}
+				RealizePath(npath);
+				SaveChangedFile(npath, summary);
+			}
 		}
 	}
 	if(ai_error.GetCount()) {
 		Exclamation("\1" + ai_error);
 		return;
 	}
+	else
+		PromptOK("Summaries finished without error.");
+	ai_splitter.NoZoom();
+	AINew();
 }

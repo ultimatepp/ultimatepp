@@ -1,0 +1,5 @@
+Geom/Geom.h: Umbrella header for geometric utilities: includes 2D geometry, 3D points and matrices, linear solving, and Delaunay triangulation, all in the Upp namespace and built on Core.
+Geom/fp3.h: Defines 3D geometry primitives and operations: Pointf3 vectors, planes, affine matrices, and bounding boxes, with products, distances, rotations, intersections, transforms, and a configurable camera for projection.
+Geom/geometry.h: Provides 2D geometry helpers for points, sizes, rectangles, and affine matrices, plus distance/intersection and polygon algorithms. Includes line, arc, circle representations, intersection handling, and arc iteration.
+Geom/linsolv.h: Encapsulates a dense linear-system solver with row/coefficient and right-hand-side accessors, equation accumulation via AddLSI, configurable tolerance, solution as a vector, and a self-test routine.
+Geom/delaunay.h: Builds a 2D Delaunay triangulation from points with configurable tolerance. Exposes counterclockwise triangles, vertex and neighbor links, point lookup, triangle count, and the hull index.

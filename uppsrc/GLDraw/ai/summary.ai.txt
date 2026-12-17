@@ -1,0 +1,2 @@
+GLDraw/GLDraw.h: Declares OpenGL texture creation and caching, shader programs, and an `SDraw`-based renderer for images and rectangles. Also exposes projection setup and includes the GL painter interface.
+GLDraw/GLPainter.h: Provides OpenGL 2D contexts, shader/uniform helpers, textures and vertex buffers, plus routines for drawing images, text and geometry. Includes a Painter-compatible backend, offscreen texture rendering, and performance counters.

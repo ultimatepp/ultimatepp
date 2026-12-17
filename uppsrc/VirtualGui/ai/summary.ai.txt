@@ -1,0 +1,6 @@
+VirtualGui/VirtualGui.h: Defines the platform-neutral virtual GUI contract for event processing, input state, drawing, cursor and caret updates; also supplies software image drawing, back-buffer support, drag-rectangle drawing, and dummy printing.
+VirtualGui/Local.h: Under `VIRTUALGUI`, declares the custom top-level window frame: title and buttons, sizing and maximize state, client geometry, and mouse-driven move/resize handling. Also exposes the active virtual GUI pointer.
+VirtualGui/Keys.h: Lists virtual-GUI key codes for standard keys, modifiers, navigation, numpad, function keys, letters, digits, and punctuation, including aliases for Enter, Backspace, Page Up, and Page Down.
+VirtualGui/After.h: Provides the virtual GUI platform’s post-setup include hook, bringing in the control and top-window definitions selected by the platform macros.
+VirtualGui/Ctrl.h: Adds framebuffer/virtual-GUI hooks to `Ctrl`: desktop and top-window management, mouse/key dispatch, repaint and scene drawing, cursor/caret synchronization, drag rectangles, and session lifecycle handling.
+VirtualGui/Top.h: Extends `TopWindow` with a platform frame pointer, rectangle synchronization and frame-destruction helpers, `Ctrl` friendship, a resize-grip method, and a virtual state-change callback.

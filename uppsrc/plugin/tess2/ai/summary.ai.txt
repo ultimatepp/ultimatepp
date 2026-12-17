@@ -1,0 +1,1 @@
+plugin/tess2/tess2.h: Declares two polygon tessellation overloads: both accept contours of 2D points and output vertices, with triangles represented either as index triples or a flat index list; an optional flag selects even-odd filling.

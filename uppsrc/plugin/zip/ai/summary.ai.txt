@@ -1,0 +1,1 @@
+plugin/zip/zip.h: Declares ZIP archive readers and writers for streams, files, memory, and strings. Supports entry metadata and navigation, extraction and creation with optional deflate, progress callbacks, folder entries, and ZIP64.

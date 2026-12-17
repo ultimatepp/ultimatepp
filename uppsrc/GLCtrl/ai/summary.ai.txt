@@ -1,0 +1,1 @@
+GLCtrl/GLCtrl.h: A Ctrl-based OpenGL widget that manages platform-specific contexts and painting, exposes a GL paint callback and execution helpers, and configures buffering, depth/stencil bits, and MSAA. It also supports mouse redirection and viewport tracking.
