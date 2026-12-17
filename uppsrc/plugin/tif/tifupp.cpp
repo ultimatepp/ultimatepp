@@ -1273,7 +1273,7 @@ bool TIFRaster::Data::FetchPage()
 	rows.Clear();
 	int64 bytes = row_bytes * (int64)height;
 	imagebuf.SetCount(size.cy * row_bytes, 0);
-	req_orientation = pages[page_index].orientation;
+	req_orientation = ORIENTATION_BOTLEFT; // row-order fix: put cb's MapUp y-mirror + TOPLEFT delivery composed to a full vertical flip of every decoded tiff; BOTLEFT delivery composes the mirror to identity (pixels in file order). Orientation METADATA untouched.
 
 	bool res = TIFFRGBAImageGet(this, 0, width, height);
 	TIFFRGBAImageEnd(this);
