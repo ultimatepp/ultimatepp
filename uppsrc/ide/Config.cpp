@@ -200,7 +200,7 @@ void Sentinel(Stream& s, const char *txt)
 
 void Ide::Serialize(Stream& s)
 {
-	int version = 40;
+	int version = 41;
 	Sentinel(s, "before 12341234");
 	s.Magic(0x12341234);
 	Sentinel(s, "after magic");
@@ -430,6 +430,8 @@ void Ide::Serialize(Stream& s)
 		}
 	}
 	
+	if(version >= 41)
+		s % ai_diagnostics;
 	if(s.IsLoading())
 		SyncAIModels();
 #ifdef PLATFORM_WIN32

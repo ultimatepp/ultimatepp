@@ -1397,6 +1397,7 @@ public:
 	bool      AI_IDExists(const String& id);
 	void     AIModel();
 
+	bool                      ai_diagnostics = false;
 	String                    chatgpt_key;
 	String                    chatgpt_models;
 	String                    gemini_key;

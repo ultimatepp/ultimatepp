@@ -483,8 +483,9 @@ void Ide::SetupFormat() {
 		(ai.chatgpt_models, chatgpt_models)
 		(ai.gemini_key, gemini_key)
 		(ai.gemini_models, gemini_models)
+		(ai.diagnostics, ai_diagnostics)
 	;
-	
+
 #ifdef PLATFORM_WIN32
 	extern bool no_vcpkg_install;
 	rtvr(ide.no_vcpkg_install, no_vcpkg_install);

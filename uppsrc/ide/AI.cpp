@@ -107,7 +107,8 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 
 	ai_http.ContentType("application/json").Post(request);
 	
-	Upp::SaveFile(CacheFile("last_ai_request"), request);
+	if(ai_diagnostics)
+		Upp::SaveFile(CacheFile("last_ai_request"), request);
 
 	ai_error.Clear();
 	ai_result.Clear();
@@ -254,6 +255,8 @@ String Ide::general_instructions = R"(
 	You recieve a *HEADER SUMMARIES* - this is not the task, only resource to accomplish it.
 	You may receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range.
 	You may recieve a ⚡CURRENT_PACKAGE marker identifying a directory that contains multiple source files.
+	If a ⚡ERRORS section is supplied, it contains the current IDE diagnostics.
+	When asked to "Fix errors", inspect the referenced source and address the supplied diagnostics, fixing root causes where possible. Provide edits using the normal patch format, and do not claim a diagnostic is fixed unless the changes address it. Without a ⚡ERRORS section, do not assume there are errors to fix.
 
 	1. Identify the task.
 	Follow the target named or implied by the user. Otherwise, use ⚡CURRENT_FILE and its indicated line or range.
@@ -440,6 +443,8 @@ void Ide::AIPrompt2(const String& prompt)
 	n = GetActivePackage();
 	if(n.GetCount())
 		p << "\n⚡CURRENT_PACKAGE " << UnixPath(n) << "\n";
+	if(error.GetCount())
+		p << "\n⚡ERRORS\n" << GetErrorsText(true, true);
 
 	if(!ai_pane.GetParent())
 		AIPane();
@@ -504,7 +509,8 @@ void Ide::AIPeriodic()
 
 String Ide::AIResult()
 {
-	Upp::SaveFile(CacheFile("last_ai_result.md"), ai_result);
+	if(ai_diagnostics)
+		Upp::SaveFile(CacheFile("last_ai_result.md"), ai_result);
 	static String lbl("🏷");
 	int q = ai_result.Find(lbl);
 	if(q >= 0) {
@@ -578,9 +584,8 @@ String Ide::AIResult()
 
 	String qtf = "@@@[:" << reply_id << ": ";
 	qtf << MarkdownConverter().ToQtf(ai_result);
-#ifdef _DEBUG
-	Upp::SaveFile(CacheFile("last_ai_result_qtf0"), qtf);
-#endif
+	if(ai_diagnostics)
+		Upp::SaveFile(CacheFile("last_ai_result_qtf0"), qtf);
 	for(;;) {
 		static String hdr = "⚡";
 		int l = qtf.Find(hdr);
@@ -681,9 +686,8 @@ String Ide::AIResult()
 		LDUMP(reply_id);
 	}
 
-#ifdef _DEBUG
-	Upp::SaveFile(CacheFile("last_ai_result_qtf"), qtf);
-#endif
+	if(ai_diagnostics)
+		Upp::SaveFile(CacheFile("last_ai_result_qtf"), qtf);
 	return qtf;
 }
 
@@ -714,6 +718,8 @@ void Ide::AIAppendOutput(const String& qtf, bool verbs)
 		Verb("Review");
 		ai_qtf << ", ";
 		Verb("Document");
+		if(error.GetCount())
+			ai_qtf << ", [^#Fix errors^ Fix errors]";
 	}
 	ai_output.SetQTF(ai_qtf);
 	ai_output.ScrollEnd();

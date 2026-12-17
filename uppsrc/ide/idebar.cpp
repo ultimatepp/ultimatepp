@@ -847,7 +847,6 @@ void Ide::BuildMenu(Bar& menu)
 	menu.Add(!IsNull(target), AK_COPYTARGET, [this] { WriteClipboardText(target); });
 	menu.Add(!IsNull(target), AK_OUTDIRTERMINAL, [this] { LaunchTerminal(GetFileFolder(target)); });
 	menu.Add("SBOM..", [this] { CreateSBOM(); });
-	menu.Add("Create AI summary", [this] { AISummary(); });
 }
 
 void Ide::DebugMenu(Bar& menu)
@@ -902,7 +901,6 @@ void Ide::AssistMenu(Bar& menu)
 {
 	LTIMESTOP("AssistMenu");
 	menu.Add(!designer, AK_ASSIST, [this] { editor.Assist(true); });
-	menu.Add(!designer, AK_AI, IdeImg::AI(), [this] { AIChat(); });
 	auto& m = menu.Add(!designer, AK_JUMPS, [this] { ContextGoto(); });
 	if(IsInLogFile())
 		m.Text("Try to find the source of log line");
@@ -1050,6 +1048,20 @@ void Ide::MainMenu(Bar& menu)
 	}
 	menu.Add("Assist", THISBACK(BrowseMenu))
 		.Help("Informations, code browsing and assistance");
+	menu.Sub("AI", [this](Bar& bar) {
+		bar.Add(!designer, AK_AI, IdeImg::AI(), [this] { AIChat(); });
+		bar.Add("Create AI summary", [this] { AISummary(); });
+		bar.Sub("Diagnostic", [this](Bar& menu) {
+			menu.Add(FileExists(CacheFile("last_ai_request")), "Last request",
+			         [this] { EditFile(CacheFile("last_ai_request")); });
+			menu.Add(FileExists(CacheFile("last_ai_result.md")), "Last result (Markdown)",
+			         [this] { EditFile(CacheFile("last_ai_result.md")); });
+			menu.Add(FileExists(CacheFile("last_ai_result_qtf0")), "Last result (QTF before links)",
+			         [this] { EditFile(CacheFile("last_ai_result_qtf0")); });
+			menu.Add(FileExists(CacheFile("last_ai_result_qtf")), "Last result (QTF)",
+			         [this] { EditFile(CacheFile("last_ai_result_qtf")); });
+		});
+	});
 	menu.Add("Setup", THISBACK(Setup))
 		.Help("Paths, editor settings, connection to remote host");
 	menu.Add("Help", THISBACK(HelpMenu))
