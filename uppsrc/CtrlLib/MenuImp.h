@@ -47,6 +47,7 @@ protected:
 	bool    nodarkadjust;
 
 	MenuBar *GetMenuBar() const;
+	bool           IsAccessKeyEnabled() const;
 
 public:
 	virtual void SyncState() = 0;

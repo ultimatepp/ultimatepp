@@ -1,3 +1,5 @@
+description "How to dynamically react to theme (skin) changes\377";
+
 uses
 	CtrlLib;
 

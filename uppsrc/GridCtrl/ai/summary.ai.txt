@@ -1,0 +1,2 @@
+GridCtrl/GridCtrl.h: A feature-rich tabular UI control with configurable columns, rows, editors, selection, sorting, resizing, fixed headers, summaries, search, clipboard operations, navigation, serialization, and lifecycle callbacks.
+GridCtrl/GridDisplay.h: Defines grid-cell state and alignment flags, plus a customizable renderer for formatting values, drawing text and fixed headers, configuring themes, margins and images, and displaying sort cues.

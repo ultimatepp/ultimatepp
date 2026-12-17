@@ -1,0 +1,2 @@
+plugin/zstd_legacy/zstd.h: Declares legacy Zstandard streaming compressor and decompressor classes, with optional concurrency and block buffering, plus stream/string helpers for regular and concurrent compression, decompression, and format detection.
+plugin/zstd_legacy/lib\zstd.h: Legacy Zstandard v0.7.4 C API for one-shot and context-based compression/decompression, dictionary support, error and size helpers, and optional static-linking APIs for advanced parameters, streaming, frame inspection, and raw blocks.

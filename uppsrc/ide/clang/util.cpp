@@ -65,7 +65,7 @@ bool IsSourceFile(const String& path)
 bool IsHeaderFile(const String& path)
 {
 	String ext = ToLower(GetFileExt(path));
-	return findarg(ext, ".h", ".hxx", ".hpp", ".hh") >= 0;
+	return findarg(ext, ".h", ".hxx", ".hpp", ".hh", "") >= 0;
 }
 
 bool IsTypedef(int kind)

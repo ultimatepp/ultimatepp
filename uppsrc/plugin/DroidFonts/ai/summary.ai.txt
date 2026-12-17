@@ -1,0 +1,1 @@
+plugin/DroidFonts/DroidFonts.h: Includes the FreeType font-system interface and declares the `DroidFonts` package initialization hook in namespace `Upp`, enabling Droid fonts to be initialized and registered.

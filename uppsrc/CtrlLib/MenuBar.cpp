@@ -72,6 +72,7 @@ MenuBar::MenuBar()
 	arealook = -1;
 	maxiconsize = Null;
 	nodarkadjust = false;
+	accelerators = true;
 #ifdef GUI_COCOA
 	CreateHostBar(host_bar);
 #endif
@@ -85,6 +86,17 @@ MenuBar& MenuBar::SetStyle(const Style& s)
 	sepstyle = &style->separator;
 	Layout();
 	Refresh();
+	return *this;
+}
+
+MenuBar& MenuBar::Accelerators(bool b)
+{
+	if(accelerators != b) {
+		accelerators = b;
+		DistributeAccessKeys();
+		for(Ctrl *q = pane.GetFirstChild(); q; q = q->GetNext())
+			q->Refresh();
+	}
 	return *this;
 }
 

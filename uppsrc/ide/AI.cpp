@@ -1,7 +1,7 @@
 #include "ide.h"
 
-#define LDUMP(x)  DUMP(x)
-#define LLOG(x)   LOG(x)
+#define LDUMP(x)  // DUMP(x)
+#define LLOG(x)   // LOG(x)
 
 bool DocEditEnter::Key(dword key, int count)
 {
@@ -20,10 +20,57 @@ int Ide::GetCurrentModel() const
 	return CHATGPT;
 }
 
-void Ide::AI_Start(const String& instructions, const String& prompt, const String& prev_id)
+bool Ide::AI_IDExists(const String& id)
+{
+	if(!id.GetCount())
+		return false;
+
+	HttpRequest request;
+	if(GetCurrentModel() == GEMINI) {
+		if(!gemini_key.GetCount())
+			return false;
+		request.Url("https://generativelanguage.googleapis.com/v1beta/interactions/"
+		            + UrlEncode(id) + "?key=" + UrlEncode(gemini_key));
+	}
+	else {
+		if(!chatgpt_key.GetCount())
+			return false;
+		request.Url("https://api.openai.com/v1/responses/" + UrlEncode(id))
+		       .Header("Authorization", "Bearer " + chatgpt_key);
+	}
+	request.GET().Execute();
+	return request.IsSuccess();
+}
+
+void Ide::AI_Start(const String& instructions, const String& prompt_, const String& prev_id)
 {
 #ifdef _DEBUG
 //	HttpRequest::Trace();
+#endif
+
+	String prompt = prompt_;
+	
+	if(!CheckUtf8(prompt)) {
+		StringStream in(prompt_);
+		prompt.Clear();
+		while(!in.IsEof()) {
+			String l = in.GetLine();
+			if(!CheckUtf8(l)) {
+				WString w = ToUtf32(l);
+				WString t;
+				for(wchar c : w)
+					t.Cat(c >= 0xee00 && c <= 0xeeff ? '?' : c);
+				l = ToUtf8(t);
+			}
+			prompt << l << "\n";
+		}
+	}
+
+#if 0
+	DDUMP(instructions);
+	DDUMP(prompt);
+	DDUMP(prev_id);
+	DDUMP(CheckUtf8(prompt));
 #endif
 
 	ai_input_tokens = ai_cached_tokens = ai_output_tokens = ai_thought_tokens = 0;
@@ -59,6 +106,9 @@ void Ide::AI_Start(const String& instructions, const String& prompt, const Strin
 	}
 
 	ai_http.ContentType("application/json").Post(request);
+	
+	if(ai_diagnostics)
+		Upp::SaveFile(CacheFile("last_ai_request"), request);
 
 	ai_error.Clear();
 	ai_result.Clear();
@@ -161,10 +211,52 @@ bool Ide::AI_Do()
 	return true;
 }
 
+String Ide::GetAISummaries()
+{
+	String summaries = "*HEADER SUMMARIES*\n";
+	const Workspace& wspc = GetIdeWorkspace();
+	for(int i = 0; i < wspc.GetCount(); i++)
+		summaries << LoadFile(SourcePath(wspc[i], "summary.ai"));
+	return summaries;
+}
+
+String Ide::GetAIFileMap()
+{
+	String map = "*MAP OF SOURCE FILES*\n";
+	for(const auto& f : ~CodeIndex()) {
+		String n = GetPathNest(f.key);
+		if(n.GetCount()) {
+			String names;
+			Index<String> nests;
+			for(const AnnotationItem& m : f.value.items) {
+				nests.FindAdd(m.nest);
+				bool cpp = findarg(GetFileExt(f.key), ".c", ".cpp") >= 0;
+				if(m.name.GetCount() && !m.isstatic &&
+				   (!cpp && m.kind != CXCursor_MacroDefinition) &&
+				   findarg(m.kind, CXCursor_Constructor, CXCursor_Destructor,
+				                   CXCursor_ConversionFunction, CXCursor_CXXMethod,
+				                   CXCursor_FieldDecl, CXCursor_StructDecl, CXCursor_UnionDecl,
+				                   CXCursor_ClassDecl, CXCursor_EnumDecl) < 0 &&
+				   *m.name != '(') {
+					MergeWith(names, " ", m.name);
+				}
+			}
+			map << UnixPath(f.key.Mid(n.GetCount() + 1))
+			    << ": " << Join(nests.GetKeys(), " ") << " " << names
+			    << "\n";
+		}
+	}
+	return map;
+}
+
 String Ide::general_instructions = R"(
-	You are a C++ code assistant. You receive a map of source files and header summaries.
+	You are a C++ code assistant.
+	You receive a *MAP OF SOURCE FILES* with C++ names contained - this is not the task, only resource to accomplish it.
+	You recieve a *HEADER SUMMARIES* - this is not the task, only resource to accomplish it.
 	You may receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range.
 	You may recieve a ⚡CURRENT_PACKAGE marker identifying a directory that contains multiple source files.
+	If a ⚡ERRORS section is supplied, it contains the current IDE diagnostics.
+	When asked to "Fix errors", inspect the referenced source and address the supplied diagnostics, fixing root causes where possible. Provide edits using the normal patch format, and do not claim a diagnostic is fixed unless the changes address it. Without a ⚡ERRORS section, do not assume there are errors to fix.
 
 	1. Identify the task.
 	Follow the target named or implied by the user. Otherwise, use ⚡CURRENT_FILE and its indicated line or range.
@@ -246,8 +338,21 @@ String Ide::general_instructions = R"(
 
 	9. Before suggesting C++ code, check the enclosing scope for name hiding and verify the exact framework API. Prefer concise, idiomatic C++/U++ expressions over unnecessary scaffolding.
 )";
+	
+void Ide::AILog(const String& text)
+{
+	String s = ~ai_prompt;
+	s << "\n" << text;
+	ai_prompt <<= s;
+	ai_prompt.SetCursor(INT_MAX);
+}
 
 bool Ide::AI_DoMore()
+{
+	return AI_DoMore(general_instructions);
+}
+
+bool Ide::AI_DoMore(const String& instructions)
 {
 	if(AI_Do()) {
 		int q = ai_result.FindAfter("⚡GET ");
@@ -282,12 +387,8 @@ bool Ide::AI_DoMore()
 							ai_file.RemoveKey(path);
 							ai_file.Add(path, ZstdCompress(raw));
 						}
-
-						String s = ~ai_prompt;
-						s << "\n" << (stamp ? "GET_TIME " : "GET ") << path;
-						ai_prompt <<= s;
-						ai_prompt.SetCursor(INT_MAX);
-						AI_Start(general_instructions, code, ai_responseId);
+						AILog((stamp ? "GET_TIME " : "GET ") + path);
+						AI_Start(instructions, code, ai_responseId);
 						return false;
 					}
 				}
@@ -300,37 +401,6 @@ bool Ide::AI_DoMore()
 	}
 
 	return false;
-}
-
-String Ide::GetAIFileMap()
-{
-	String map;
-	for(const auto& f : ~CodeIndex()) {
-		String n = GetPathNest(f.key);
-		if(n.GetCount()) {
-			map << "⚡FILE " << UnixPath(f.key.Mid(n.GetCount() + 1)) << "\n";
-			String names;
-			Index<String> nests;
-			for(const AnnotationItem& m : f.value.items) {
-				nests.FindAdd(m.nest);
-				bool cpp = findarg(GetFileExt(f.key), ".c", ".cpp") >= 0;
-				if(m.name.GetCount() && !m.isstatic &&
-				   (!cpp && m.kind != CXCursor_MacroDefinition) &&
-				   findarg(m.kind, CXCursor_Constructor, CXCursor_Destructor,
-				                   CXCursor_ConversionFunction, CXCursor_CXXMethod,
-				                   CXCursor_FieldDecl, CXCursor_StructDecl, CXCursor_UnionDecl,
-				                   CXCursor_ClassDecl, CXCursor_EnumDecl) < 0 &&
-				   *m.name != '(') {
-					MergeWith(names, " ", AsString(m.kind) + m.name);
-				}
-			}
-			if(nests.GetCount())
-				map << "TYPES " << Join(nests.GetKeys(), " ") << "\n";
-			if(names.GetCount())
-				map << "NAMES " << names << "\n";
-		}
-	}
-	return map;
 }
 
 void Ide::AIPane()
@@ -364,14 +434,17 @@ void Ide::AIPrompt2(const String& prompt)
 	String n = GetPathNest(editfile);
 	if(n.GetCount())
 		p << "\n⚡CURRENT_FILE " << UnixPath(editfile.Mid(n.GetCount() + 1)) << "\n";
-	n = GetActivePackage();
-	if(n.GetCount())
-		p << "\n⚡CURRENT_PACKAGE " << UnixPath(n) << "\n";
 	int l, h;
 	if(editor.GetSelection(l, h))
 		p << ", lines " << editor.GetLine(l) + 1 << " - " << editor.GetLine(h) + 1 << "\n";
 	else
 		p << ", line " << editor.GetCursorLine() + 1;
+
+	n = GetActivePackage();
+	if(n.GetCount())
+		p << "\n⚡CURRENT_PACKAGE " << UnixPath(n) << "\n";
+	if(error.GetCount())
+		p << "\n⚡ERRORS\n" << GetErrorsText(true, true);
 
 	if(!ai_pane.GetParent())
 		AIPane();
@@ -436,7 +509,8 @@ void Ide::AIPeriodic()
 
 String Ide::AIResult()
 {
-	Upp::SaveFile(CacheFile("last_ai_result.md"), ai_result);
+	if(ai_diagnostics)
+		Upp::SaveFile(CacheFile("last_ai_result.md"), ai_result);
 	static String lbl("🏷");
 	int q = ai_result.Find(lbl);
 	if(q >= 0) {
@@ -510,9 +584,8 @@ String Ide::AIResult()
 
 	String qtf = "@@@[:" << reply_id << ": ";
 	qtf << MarkdownConverter().ToQtf(ai_result);
-#ifdef _DEBUG
-	Upp::SaveFile(CacheFile("last_ai_result_qtf0"), qtf);
-#endif
+	if(ai_diagnostics)
+		Upp::SaveFile(CacheFile("last_ai_result_qtf0"), qtf);
 	for(;;) {
 		static String hdr = "⚡";
 		int l = qtf.Find(hdr);
@@ -597,11 +670,6 @@ String Ide::AIResult()
 			}
 		}
 	}
-/*
-	while(qtf.TrimEnd("&"));
-	while(qtf.TrimEnd("&]"))
-		qtf << ']';
-*/
 	if(ai_output_tokens + ai_cached_tokens + ai_input_tokens + ai_thought_tokens) {
 		auto Fmt = [&](int n) -> String {
 			return n > 9999 ? String() << (n >> 10) << "K"
@@ -618,13 +686,12 @@ String Ide::AIResult()
 		LDUMP(reply_id);
 	}
 
-#ifdef _DEBUG
-	Upp::SaveFile(CacheFile("last_ai_result_qtf"), qtf);
-#endif
+	if(ai_diagnostics)
+		Upp::SaveFile(CacheFile("last_ai_result_qtf"), qtf);
 	return qtf;
 }
 
-void Ide::AIAppendOutput(const String& qtf, bool verbs)
+void Ide::AIAppendOutput(const String& qtf, bool verbs, bool scroll_end)
 {
 	static String marker = "[g:22f45c49b0aca767e9e620a6c0db9ab2: ";
 	int q = ai_qtf.Find(marker);
@@ -649,11 +716,15 @@ void Ide::AIAppendOutput(const String& qtf, bool verbs)
 		Verb("Explain");
 		ai_qtf << ", ";
 		Verb("Review");
-		ai_qtf << ", ";
-		Verb("Document");
+		if(error.GetCount()) {
+			ai_qtf << ", ";
+			ai_qtf << ", [^#Fix errors^ Fix errors]";
+		}
 	}
+	ai_fix_errors_shown = verbs && error.GetCount() > 0;
 	ai_output.SetQTF(ai_qtf);
-	ai_output.ScrollEnd();
+	if(scroll_end)
+		ai_output.ScrollEnd();
 }
 
 void Ide::AILink(const String& link)
@@ -771,6 +842,7 @@ void Ide::AINew()
 	ai_chat_id = AsString(Uuid::Create());
 	AIAppendOutput(Null);
 	ai_model.Enable();
+	ai_prompt <<= Null;
 }
 
 String AiChatFilename(const String& id)
@@ -794,8 +866,7 @@ bool Ide::LoadAIChat(const String& id)
 	SerializeAIChat(in);
 	if(in.IsError())
 		return false;
-	ai_output.SetQTF(ai_qtf);
-	ai_output.ScrollEnd();
+	AIAppendOutput(Null);
 	SetAILabel();
 	ai_working = false;
 	ai_processing_prompt = false;
