@@ -18,6 +18,13 @@ Vector<Image> ReadIcon(String data, bool just_best)
 		if(hdr > end)
 			return out;
 		dword offset = Peek32le(hdr + OFFSETOF(BMP_ICONDIRENTRY, dwImageOffset));
+		// Bounds-check the entry blob BEFORE dereferencing it: an ICO
+		// with dwImageOffset past EOF (or a truncated/garbage entry)
+		// previously caused an out-of-bounds read here (heap guard-page
+		// access violation). Compare numerically against the buffer
+		// length - adding a huge dword to 'in' would itself overflow.
+		if(offset >= (dword)(end - in))
+			return out;
 		hdr = in + offset;
 		int hdrsize = Peek32le(hdr + OFFSETOF(BMP_INFOHEADER, biSize));
 		if(hdr + hdrsize > end)
@@ -213,7 +220,12 @@ String WriteIcon(const Vector<Image>& icons, int flags)
 				if(cx) {
 					byte b = 0, mask = 0x80;
 					do {
-						if(in++->a) b |= mask;
+						// Same polarity as the 8-wide loop above:
+						// mask bit set = TRANSPARENT (!a). The old code
+						// tested 'in->a' here, inverting the mask for
+						// every icon whose width is not a multiple of 8
+						// (ReadIcon then zeroed all opaque pixels).
+						if(!in++->a) b |= mask;
 						mask >>= 1;
 					}
 					while(--cx);

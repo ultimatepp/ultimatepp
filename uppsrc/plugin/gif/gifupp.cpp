@@ -543,7 +543,10 @@ bool GIFRaster::Data::Create()
 	}
 	format.Set8();
 	GetPagesData();
-	
+
+	if(pages.IsEmpty())          // corrupt data: no valid subimages parsed
+		return false;            // -> refuse Open() instead of crashing later
+
 	SeekPage(0);
 	return true;
 }
