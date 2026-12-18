@@ -44,6 +44,7 @@ public:
 	virtual Info    GetInfo();
 	virtual Line    GetLine(int line);
 	virtual const RGBA *GetPalette();
+	virtual int     GetPaletteCount();
 	virtual const RasterFormat *GetFormat();
 
 private:
