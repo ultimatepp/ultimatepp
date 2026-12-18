@@ -5,6 +5,20 @@
 
 namespace Upp {
 
+#if defined(PLATFORM_WIN32) && defined(flagWIC)
+
+// Registration: wicupp.cpp defines INITIALIZER(WICRaster) (StreamRaster
+// factory + SetIsJPGFn(IsWICJPG)). The INITIALIZE side lives HERE and is
+// gated on flagWIC deliberately: automatic registration must only happen
+// when flagWIC makes WIC THE backend (alias configuration, like every
+// other plugin header). Without flagWIC the traditional plugins register
+// their own factories and keep default service; WICRaster then serves
+// only when explicitly instantiated, so both backends coexist and the
+// choice stays with the application.
+INITIALIZE(WICRaster);
+
+#endif // flagWIC registration gate
+
 #ifdef PLATFORM_WIN32
 
 // Windows Imaging Component (WIC) based raster support.
