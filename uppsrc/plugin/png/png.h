@@ -24,6 +24,7 @@ public:
 	PNGEncoder(int bpp = 32, ImageKind kind = IMAGE_UNKNOWN, bool interlace = false)
 		: WICPNGEncoder(bpp) {}
 	PNGEncoder& Interlace(bool b = true)         { return *this; }  // no-op
+	PNGEncoder& Bpp(int b)                        { WICPNGEncoder::Bpp(b); return *this; }
 };
 
 #else
