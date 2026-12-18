@@ -450,6 +450,7 @@ void Ide::AIPrompt2(const String& prompt)
 		AIPane();
 
 	ai_processing_prompt = true;
+	ai_request_start_ms = msecs();
 	AI_Start(general_instructions, p, ai_prev);
 	ai_prompt.SetReadOnly();
 	ai_cancel.Show();
@@ -676,7 +677,8 @@ String Ide::AIResult()
 		                    : String() << n;
 		};
 		qtf << "[:." << reply_id << ": "
-		    << "[1 Tokens [@g cached: " << Fmt(ai_cached_tokens) << "]"
+		    << "[1 " << Format("%.1f", (msecs() - ai_request_start_ms) / 1000.0)
+		    << "s, Tokens [@g cached: " << Fmt(ai_cached_tokens) << "]"
 		    << ", in: " << Fmt(ai_input_tokens)
 		    << ", [@r out: " << Fmt(ai_output_tokens) << "]";
 		if(ai_thought_tokens)

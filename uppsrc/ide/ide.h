@@ -1420,6 +1420,7 @@ public:
 
 	bool     ai_stop;
 	bool     ai_processing_prompt;
+	int      ai_request_start_ms = 0;
 	int      ai_last_poll_ms = msecs();
 
 	HttpRequest ai_http;
