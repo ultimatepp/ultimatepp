@@ -1,3 +1,4 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
 #include "gif.h"
 
 namespace Upp {
@@ -531,6 +532,7 @@ bool GIFRaster::Data::Create()
 	info.kind = IMAGE_UNKNOWN;
 	temp.Clear();
 	first_row = true;
+	aspect = ggi.aspect;
 
 	stream.Seek(ggi.gct_fpos);
 	for(int i = 0; i < ggi.gct_recs; i++) {
@@ -541,7 +543,10 @@ bool GIFRaster::Data::Create()
 	}
 	format.Set8();
 	GetPagesData();
-	
+
+	if(pages.IsEmpty())          // corrupt data: no valid subimages parsed
+		return false;            // -> refuse Open() instead of crashing later
+
 	SeekPage(0);
 	return true;
 }
@@ -980,3 +985,5 @@ INITIALIZER(GifRaster)
 }
 
 }
+
+#endif

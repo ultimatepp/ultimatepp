@@ -1,3 +1,5 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
+
 #include "tif.h"
 
 #include <Painter/Painter.h>
@@ -1173,7 +1175,7 @@ bool TIFRaster::Data::Create()
 
 			char *ndstring = nullptr;
 			if(TIFFGetField(tiff, TIFFTAG_GDAL_NODATA, &ndstring) && ndstring)
-				attr.GetAdd("nodata") = String((const char*)ndstring, count);
+				attr.GetAdd("nodata") = String((const char*)ndstring);
 		}
 	}
 	return SeekPage(0);
@@ -1271,7 +1273,7 @@ bool TIFRaster::Data::FetchPage()
 	rows.Clear();
 	int64 bytes = row_bytes * (int64)height;
 	imagebuf.SetCount(size.cy * row_bytes, 0);
-	req_orientation = pages[page_index].orientation;
+	req_orientation = ORIENTATION_BOTLEFT; // row-order fix: put cb's MapUp y-mirror + TOPLEFT delivery composed to a full vertical flip of every decoded tiff; BOTLEFT delivery composes the mirror to identity (pixels in file order). Orientation METADATA untouched.
 
 	bool res = TIFFRGBAImageGet(this, 0, width, height);
 	TIFFRGBAImageEnd(this);
@@ -1287,7 +1289,7 @@ Raster::Info TIFRaster::Data::GetInfo()
 	Raster::Info out;
 	out.kind = (page.alpha ? IMAGE_ALPHA : IMAGE_OPAQUE);
 	out.bpp = bpp;
-	out.colors = 0;
+	out.colors = (photometric == PHOTOMETRIC_PALETTE ? palette_count : 0);
 	out.dots = page.dot_size;
 	out.hotspot = Null;
 	const int info_orientation[] = { FLIP_NONE, FLIP_MIRROR_VERT, FLIP_ROTATE_180, FLIP_MIRROR_HORZ, FLIP_NONE, FLIP_ROTATE_CLOCKWISE, FLIP_TRANSPOSE, FLIP_ROTATE_ANTICLOCKWISE, FLIP_TRANSVERSE, FLIP_NONE}; // Map from TIFFTAG_ORIENTATION to U++ orientation
@@ -1579,3 +1581,5 @@ INITIALIZER(TIFRaster) {
 
 
 }
+
+#endif
