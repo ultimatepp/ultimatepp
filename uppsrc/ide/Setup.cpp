@@ -379,6 +379,25 @@ void Ide::SetupFormat() {
 	ai.gemini_link << [] {
 		LaunchWebBrowser("https://aistudio.google.com/api-keys");
 	};
+	auto SyncAITokenTotals = [&] {
+		ai.chatgpt_cached.SetText(AsString(ai_total_chatgpt_cached));
+		ai.chatgpt_input.SetText(AsString(ai_total_chatgpt_input));
+		ai.chatgpt_output.SetText(AsString(ai_total_chatgpt_output));
+		ai.chatgpt_reasoning.SetText(AsString(ai_total_chatgpt_reasoning));
+		ai.gemini_cached.SetText(AsString(ai_total_gemini_cached));
+		ai.gemini_input.SetText(AsString(ai_total_gemini_input));
+		ai.gemini_output.SetText(AsString(ai_total_gemini_output));
+		ai.gemini_reasoning.SetText(AsString(ai_total_gemini_reasoning));
+	};
+	SyncAITokenTotals();
+	ai.reset_tokens << [&] {
+		ai_total_chatgpt_cached = ai_total_chatgpt_input = 0;
+		ai_total_chatgpt_output = ai_total_chatgpt_reasoning = 0;
+		ai_total_gemini_cached = ai_total_gemini_input = 0;
+		ai_total_gemini_output = ai_total_gemini_reasoning = 0;
+		SyncAITokenTotals();
+	};
+
 	
 	assist.std_cpp.Add(14, "C++ 14")
 	              .Add(17, "C++ 17")

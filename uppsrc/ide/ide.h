@@ -1420,6 +1420,7 @@ public:
 
 	bool     ai_stop;
 	bool     ai_processing_prompt;
+	int      ai_request_start_ms = 0;
 	int      ai_last_poll_ms = msecs();
 
 	HttpRequest ai_http;
@@ -1433,6 +1434,14 @@ public:
 	int         ai_cached_tokens = 0;
 	int         ai_output_tokens = 0;
 	int         ai_thought_tokens = 0;
+	int64       ai_total_chatgpt_cached = 0;
+	int64       ai_total_chatgpt_input = 0;
+	int64       ai_total_chatgpt_output = 0;
+	int64       ai_total_chatgpt_reasoning = 0;
+	int64       ai_total_gemini_cached = 0;
+	int64       ai_total_gemini_input = 0;
+	int64       ai_total_gemini_output = 0;
+	int64       ai_total_gemini_reasoning = 0;
 
 	void        AI_Start(const String& instructions, const String& prompt, const String& prev_id);
 	bool        AI_Do();
