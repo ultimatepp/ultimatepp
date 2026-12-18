@@ -1111,21 +1111,62 @@ bool WICRaster::Data::WicGeoLookup(const String& id, Value& out) const
 					out = off;
 					return true;
 				}
+				// GKD LOCATION-TAG ROUTING (task 24): the location field
+				// names the tag holding the value - 34736 GeoDoubleParams
+				// (off = index into the double array) or 34737 GeoAsciiParams
+				// (off = offset into the ASCII string). Try the LOCATION the
+				// entry specifies, not both in a fixed order: GK3082 in a
+				// file with GeoAsciiParams present is a double (loc 34736)
+				// and must not be looked up in ASCII first.
+				if(loc == WIC_TIF_GeoDoubleParams) {
+					if(gd && gd->type == 12) {      // index into GeoDoubleParams
+						if(gd->count == 1) {        // single double: scalar Value
+							if(off == 0) {
+								out = gd->value;
+								return true;
+							}
+							return false;
+						}
+						ValueArray dv = WicAsValueArray(gd->value);
+						if(off >= 0 && off < dv.GetCount()) {
+							out = dv[off];
+							return true;
+						}
+					}
+					return false;
+				}
+				if(loc == WIC_TIF_GeoAsciiParams) {
+					if(ga && ga->type == 2) {       // offset into GeoAsciiParams
+						String ascii = ga->value;
+						if(off >= 0 && off + cnt <= ascii.GetCount()) {
+							out = ascii.Mid(off, cnt);
+							return true;
+						}
+					}
+					return false;
+				}
+				// Unknown location: fall back to the old best-effort order
+				// (ASCII then double) so quirky files still resolve.
 				if(ga && ga->type == 2) {           // offset into GeoAsciiParams
 					String ascii = ga->value;
 					if(off >= 0 && off + cnt <= ascii.GetCount()) {
 						out = ascii.Mid(off, cnt);
 						return true;
 					}
-					return false;
 				}
 				if(gd && gd->type == 12) {          // index into GeoDoubleParams
+					if(gd->count == 1) {            // single double: scalar Value
+						if(off == 0) {
+							out = gd->value;
+							return true;
+						}
+						return false;
+					}
 					ValueArray dv = WicAsValueArray(gd->value);
 					if(off < dv.GetCount()) {
 						out = dv[off];
 						return true;
 					}
-					return false;
 				}
 				return false;
 			}
