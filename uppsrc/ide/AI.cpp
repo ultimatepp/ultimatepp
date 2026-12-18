@@ -49,7 +49,7 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 #endif
 
 	String prompt = prompt_;
-	
+
 	if(!CheckUtf8(prompt)) {
 		StringStream in(prompt_);
 		prompt.Clear();
@@ -106,7 +106,7 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 	}
 
 	ai_http.ContentType("application/json").Post(request);
-	
+
 	if(ai_diagnostics)
 		Upp::SaveFile(CacheFile("last_ai_request"), request);
 
@@ -231,6 +231,29 @@ String Ide::GetAISummaries()
 		summaries << LoadFile(SourcePath(wspc[i], "summary.ai"));
 	return summaries;
 }
+String Ide::GetAIIntentPath() const
+{
+	return ConfigFile("ai_intent_" + MD5String(NormalizePath(PackageFile(main))) + ".txt");
+}
+
+String Ide::GetAIInstructions() const
+{
+	String instructions = general_instructions;
+	String intent = LoadFile(GetAIIntentPath());
+	if(IsNull(intent))
+		intent = "# Project intent\n\n"
+		         "## Project overview\n\n"
+		         "## Current work\n\n"
+		         "## Recent work\n";
+
+	instructions << "\n\n*PROJECT INTENT FILE (main package):*\n" << intent;
+	return instructions;
+}
+
+void Ide::AIIntent()
+{
+	EditFile(GetAIIntentPath());
+}
 
 String Ide::GetAIFileMap()
 {
@@ -349,8 +372,12 @@ String Ide::general_instructions = R"(
 	8. Always end every reply with a concise 🏷 summary line. Summary should have less than 30 characters.
 
 	9. Before suggesting C++ code, check the enclosing scope for name hiding and verify the exact framework API. Prefer concise, idiomatic C++/U++ expressions over unnecessary scaffolding.
+
+	10. PROJECT INTENT FILE
+	The IDE always supplies a project intent section for the main package. If it contains only the template headings, treat the file as uninitialized. On the first response, create a concise, useful initial intent using verified information from the source map, header summaries, current package/file context, and the user's request. Record the project purpose and structure, current work, and recent changes; do not invent missing facts.
+	Maintain the file when significant information or work changes. For an initial file or any later update, end the response with the actual Unicode character U+1F5C3 (not the literal escape notation) on its own line, followed immediately by the complete replacement file contents as plain text. Do not use a code fence or add commentary after the contents.
 )";
-	
+
 void Ide::AILog(const String& text)
 {
 	String s = ~ai_prompt;
@@ -361,7 +388,7 @@ void Ide::AILog(const String& text)
 
 bool Ide::AI_DoMore()
 {
-	return AI_DoMore(general_instructions);
+	return AI_DoMore(GetAIInstructions());
 }
 
 bool Ide::AI_DoMore(const String& instructions)
@@ -463,7 +490,7 @@ void Ide::AIPrompt2(const String& prompt)
 
 	ai_processing_prompt = true;
 	ai_request_start_ms = msecs();
-	AI_Start(general_instructions, p, ai_prev);
+	AI_Start(GetAIInstructions(), p, ai_prev);
 	ai_prompt.SetReadOnly();
 	ai_cancel.Show();
 	ai_animation.Show();
@@ -524,16 +551,35 @@ String Ide::AIResult()
 {
 	if(ai_diagnostics)
 		Upp::SaveFile(CacheFile("last_ai_result.md"), ai_result);
-	static String lbl("🏷");
-	int q = ai_result.Find(lbl);
-	if(q >= 0) {
-		ai_label = GetFileName(editfile) + ": " +
-		           Filter(ai_result.Mid(q + lbl.GetCount()), [](int c) { return c >= 0 ? c : 0; });
-		if(ai_chat_id.GetCount())
-			ai_label_cache.GetAdd(ai_chat_id) = ai_label;
-		SetAILabel();
-		ai_result.Trim(q);
+	String intent;
+	for(;;) {
+		static String intent_marker("🗃");
+		static String lbl("🏷");
+		int intent_pos = ai_result.Find(intent_marker);
+		int label_pos = ai_result.Find(lbl);
+		if(intent_pos >= 0 && intent_pos > label_pos) {
+			intent = TrimBoth(ai_result.Mid(intent_pos + intent_marker.GetCount()));
+			ai_result.Trim(intent_pos);
+			String path = GetAIIntentPath();
+			if(path.GetCount() && intent.GetCount()) {
+				RealizePath(path);
+				Upp::SaveFile(path, intent);
+			}
+		}
+		else
+		if(label_pos >= 0 && label_pos > intent_pos) {
+			ai_label = GetFileName(editfile) + ": " +
+			           Filter(ai_result.Mid(label_pos + lbl.GetCount()), [](int c) { return c >= 0 ? c : 0; });
+			if(ai_chat_id.GetCount())
+				ai_label_cache.GetAdd(ai_chat_id) = ai_label;
+			SetAILabel();
+			ai_result.Trim(label_pos);
+		}
+		else
+			break;
 	}
+	if(intent.GetCount())
+		ai_result << "\n\n[Project intent file updated]";
 
 	struct FilePatch : Moveable<FilePatch> {
 		int            line;
@@ -592,7 +638,7 @@ String Ide::AIResult()
 		}
 		break;
 	}
-	
+
 	String reply_id = AsString(Uuid::Create());
 
 	String qtf = "@@@[:" << reply_id << ": ";

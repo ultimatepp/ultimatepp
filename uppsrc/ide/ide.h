@@ -1383,6 +1383,9 @@ public:
 	void     AIChat();
 	String   GetAIFileMap();
 	String   GetAISummaries();
+	String   GetAIIntentPath() const;
+	String   GetAIInstructions() const;
+	void     AIIntent();
 	void     AISummary();
 	void     SerializeAIChat(Stream& s);
 	void     SerializeAI(Stream& s);
