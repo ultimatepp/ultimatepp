@@ -84,6 +84,24 @@ SummaryAIDlg::SummaryAIDlg()
 	};
 }
 
+bool IsHeaderFileAI(const String& path)
+{
+	String ext = ToLower(GetFileExt(path));
+	if(findarg(ext, ".h", ".hh", ".hpp", ".hxx") >= 0)
+		return true;
+	if(ext.GetCount())
+		return false;
+
+	String text = LoadFile(path);
+
+	for(const char *marker : { "#pragma once", "#ifndef", "#if !defined", "#define",
+	                           "class ", "struct ", "enum ", "namespace ",
+	                           "typedef ", "using ", "extern ", "template " })
+		if(text.Find(marker) >= 0)
+			return true;
+	return false;
+}
+
 void Ide::AISummary()
 {
 	SummaryAIDlg dlg;
@@ -147,11 +165,10 @@ void Ide::AISummary()
 						done.FindAdd(TrimBoth(l.Mid(0, q)));
 				}
 			}
-			DUMP(done);
 
 			for(int i = 0; i < pkg.GetCount(); i++) {
 				String hdr = n + "/" + pkg.file[i];
-				if(done.Find(hdr) < 0 && GetFileExt(hdr) == ".h") {
+				if(done.Find(hdr) < 0 && IsHeaderFileAI(SourcePath(n, pkg.file[i])) /*GetFileExt(hdr) == ".h"*/) {
 					AILog("Processing " + hdr);
 					for(int retry = 0; retry < 10; retry++) {
 						if(IsNull(base_id)) {
@@ -192,6 +209,7 @@ void Ide::AISummary()
 			}
 		}
 	}
+
 	if(ai_error.GetCount()) {
 		Exclamation("\1" + ai_error);
 		return;

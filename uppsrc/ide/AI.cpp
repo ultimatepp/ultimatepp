@@ -199,12 +199,24 @@ bool Ide::AI_Do()
 			ai_input_tokens += max(0, Get(usage["total_input_tokens"]) - ai_cached_tokens);
 			ai_output_tokens += Get(usage["total_output_tokens"]);
 			ai_thought_tokens += Get(usage["total_thought_tokens"]);
+
+			ai_total_gemini_cached += ai_cached_tokens;
+			ai_total_gemini_input += ai_input_tokens;
+			ai_total_gemini_output += ai_output_tokens;
+			ai_total_gemini_reasoning += ai_thought_tokens;
 		}
 		else {
 			Value inputDetails = usage["input_tokens_details"];
+			Value outputDetails = usage["output_tokens_details"];
 			ai_cached_tokens = Get(inputDetails["cached_tokens"]);
 			ai_input_tokens += Get(usage["input_tokens"]) - ai_cached_tokens;
-			ai_output_tokens += Get(usage["output_tokens"]);
+			ai_thought_tokens = Get(outputDetails["reasoning_tokens"]);
+			ai_output_tokens += max(0, Get(usage["output_tokens"]) - ai_thought_tokens);
+
+			ai_total_chatgpt_cached += ai_cached_tokens;
+			ai_total_chatgpt_input += ai_input_tokens;
+			ai_total_chatgpt_output += ai_output_tokens;
+			ai_total_chatgpt_reasoning += ai_thought_tokens;
 		}
 	}
 
