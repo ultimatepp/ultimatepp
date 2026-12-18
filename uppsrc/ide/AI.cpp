@@ -696,6 +696,7 @@ String Ide::AIResult()
 		if(ai_thought_tokens)
 		    qtf << ", [@B thought: " << Fmt(ai_thought_tokens) << "]";
 		qtf << "     [^+" << reply_id << "^ `[copy reply`]]"
+		    << "   [^f" << ai_responseId << "^ `[fork`]]"
 		    << "]&&";
 		LDUMP(reply_id);
 	}
@@ -763,6 +764,27 @@ void Ide::AILink(const String& link)
 			ClearClipboard();
 			AppendClipboard(ParseQTF(ai_qtf.Mid(q1, q2 - q1)));
 		}
+	}
+	if(*link == 'f') {
+		String response_id = link.Mid(1);
+		String tag = "[^f" + response_id + "^";
+		int q = ai_qtf.Find(tag);
+		if(q < 0)
+			return;
+
+		SaveAIChat();
+		ai_qtf.Trim(q);
+		ai_qtf << "&&";
+		ai_chat_id = AsString(Uuid::Create());
+		ai_label = "Forked AI Chat";
+		ai_prev = response_id;
+		AIAppendOutput(Null);
+		ai_prompt <<= Null;
+		ai_model.Enable(false);
+		SaveAIChat();
+		AILoadList();
+		ai_prompt.SetFocus();
+		return;
 	}
 	if(*link == '$') {
 		String path;
