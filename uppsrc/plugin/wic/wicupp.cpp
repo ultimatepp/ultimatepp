@@ -101,6 +101,9 @@ static const char *sWICPFName(const GUID& g)
 	if(IsEqualGUID(g, GUID_WICPixelFormat32bppBGRA)) return "32bppBGRA";
 	if(IsEqualGUID(g, GUID_WICPixelFormat32bppBGR))  return "32bppBGR";
 	if(IsEqualGUID(g, GUID_WICPixelFormat24bppBGR))  return "24bppBGR";
+	if(IsEqualGUID(g, GUID_WICPixelFormat1bppIndexed)) return "1bppIndexed";
+	if(IsEqualGUID(g, GUID_WICPixelFormat2bppIndexed)) return "2bppIndexed";
+	if(IsEqualGUID(g, GUID_WICPixelFormat4bppIndexed)) return "4bppIndexed";
 	if(IsEqualGUID(g, GUID_WICPixelFormat8bppIndexed)) return "8bppIndexed";
 	return "other";
 }
@@ -2230,6 +2233,24 @@ void WICStreamEncoder::Start(Size sz_)
 	}
 	if(!fmtok)
 		return;
+
+	// SetPixelFormat is in/out (WIC docs): the encoder writes back the
+	// CLOSEST pixel format it supports, which may differ from the request.
+	// For the packed/indexed path the row layout was fixed at the REQUESTED
+	// bpp, so a DIFFERENT DEPTH makes WritePixels fail E_INVALIDARG.
+	// Fail here with an explicit diagnostic instead (observed: the WIC
+	// TIFF encoder has no 2bppIndexed and substitutes 4bppIndexed).
+	// Same-depth substitutions are fine: WIC answers a 1bppIndexed request
+	// with an equivalent 1-bit format (BlackWhite), whose packed rows are
+	// byte-identical to what the framework produced - that path has always
+	// worked, so compare depth, never GUID identity.
+	if(!d->direct && sWICNativeBpp(negotiated) != sWICNativeBpp(tif_pf)) {
+		sWICDiag() << sPendingContainer << "setpixelformat_substituted="
+		           << sWICPFName(negotiated) << "(was " << sWICPFName(tif_pf)
+		           << "); ";
+		sPendingContainer.Clear();
+		return;
+	}
 
 	// Record the negotiated format so a bogus container/format combination
 	// cannot hide behind silent success.
