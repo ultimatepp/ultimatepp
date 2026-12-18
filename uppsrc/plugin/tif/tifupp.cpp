@@ -1175,7 +1175,7 @@ bool TIFRaster::Data::Create()
 
 			char *ndstring = nullptr;
 			if(TIFFGetField(tiff, TIFFTAG_GDAL_NODATA, &ndstring) && ndstring)
-				attr.GetAdd("nodata") = String((const char*)ndstring, count);
+				attr.GetAdd("nodata") = String((const char*)ndstring);
 		}
 	}
 	return SeekPage(0);
@@ -1289,7 +1289,7 @@ Raster::Info TIFRaster::Data::GetInfo()
 	Raster::Info out;
 	out.kind = (page.alpha ? IMAGE_ALPHA : IMAGE_OPAQUE);
 	out.bpp = bpp;
-	out.colors = 0;
+	out.colors = (photometric == PHOTOMETRIC_PALETTE ? palette_count : 0);
 	out.dots = page.dot_size;
 	out.hotspot = Null;
 	const int info_orientation[] = { FLIP_NONE, FLIP_MIRROR_VERT, FLIP_ROTATE_180, FLIP_MIRROR_HORZ, FLIP_NONE, FLIP_ROTATE_CLOCKWISE, FLIP_TRANSPOSE, FLIP_ROTATE_ANTICLOCKWISE, FLIP_TRANSVERSE, FLIP_NONE}; // Map from TIFFTAG_ORIENTATION to U++ orientation
