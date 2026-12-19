@@ -233,12 +233,14 @@ protected:
 	String GitSubpath(const String& repo_root, const String& pkg_dir);
 	String GitRepoPrefix(String origin);
 	String GitTagCommit(const String &repo, const String &tag);
+	Vector<Tuple<String, String>>& GitListTags(const String& repo);
 	String PkgName(const String& s);
 
 	// VCPKG FAMILY FUNCTIONS
 	bool IsVcpkgPort(const String& a);
 	void VcpkgFillFromInstalledList(SBOMComponent& m, const String& name);
 	String VcpkgPedigreeCommit(const SBOMComponent& m, String& viaTag);
+	String VcpkgInferTagCommit(const SBOMComponent& m, String& viaTag, String& repoUrl);
 	bool IsPortsTreeRef(const String& repoPath);
 	bool ParseGitRefURL(String url, String& repoPath, String& ref);
 
@@ -304,6 +306,7 @@ protected:
 	VectorMap<String, String> repo_origin;
 	VectorMap<String, String> repo_prefix;
 	VectorMap<String, String> tag_commit_cache;  // "repo|tag" -> resolved sha ("" = failed/not attempted)
+	VectorMap<String, Vector<Tuple<String, String>>> tag_list_cache;  // repo -> (tag, peeled sha)
 
 	// Per-invocation bookkeeping for CreateSBOMComponents
 	Index<String>             deps_done;
@@ -946,6 +949,36 @@ String SBOMContext::GitTagCommit(const String &repo, const String &tag)
 	return String();
 }
 
+// All tags of repo with peeled commit shas; cached per repo. Empty on failure.
+Vector<Tuple<String, String>>& SBOMContext::GitListTags(const String& repo)
+{
+	int q = tag_list_cache.Find(repo);
+	if(q >= 0)
+		return tag_list_cache[q];
+
+	Vector<Tuple<String, String>> tags;
+	Index<String> seen;
+	String out = Sys(String(git) << " ls-remote --tags " << repo);
+	for(const String& line : Split(out, '\n')) {
+		Vector<String> p = Split(line, '\t');
+		if(p.GetCount() != 2 || !Regex("^[0-9a-fA-F]{40,64}$").Match(p[0])
+		   || !p[1].StartsWith("refs/tags/"))
+			continue;
+		String tag = p[1].Mid(10);
+		bool peeled = tag.EndsWith("^{}");
+		if(peeled)
+			tag.TrimLast(3);
+		int i = seen.Find(tag);
+		if(i < 0) {
+			seen.Add(tag);
+			tags.Add(MakeTuple(tag, p[0]));
+		}
+		else if(peeled)
+			tags[i].b = p[0];    // peeled sha wins over the tag object
+	}
+	return tag_list_cache.Add(repo, pick(tags));
+}
+
 String SBOMContext::GitOriginOf(const String& dir)
 {
 	String root = GitRepoTopLevel(dir);
@@ -1149,6 +1182,51 @@ String SBOMContext::VcpkgPedigreeCommit(const SBOMComponent& m, String& viaTag)
 
 	tag_commit_cache.Add(key, sha);
 	return sha;
+}
+
+// Fallback for ports whose source-distribution is a release tarball: infer the
+// release tag by matching the component version against the repo's tags.
+String SBOMContext::VcpkgInferTagCommit(const SBOMComponent& m, String& viaTag, String& repoUrl)
+{
+	viaTag = String();
+	repoUrl = String();
+
+	String ver = m.version;
+	int h = ver.Find('#');
+	if(h >= 0)
+		ver.Trim(h);
+	if(!ver.GetCount())
+		return String();
+
+	String repoPath;
+	for(const String& u : { m.vcsUrl, m.homepage }) {
+		Tuple<String, String> id = ParseGithubRepoId(u);
+		if(id.a.GetCount() && id.b.GetCount()) {
+			repoPath = "github.com/" + id.a + "/" + id.b;
+			break;
+		}
+	}
+	if(!repoPath.GetCount())
+		return String();
+
+	Vector<String> hits;
+	for(const auto& t : GitListTags("https://" + repoPath)) {
+		const String& tag = t.a;
+		if(tag.GetCount() < ver.GetCount() || !tag.EndsWith(ver))
+			continue;
+		int pre = tag.GetCount() - ver.GetCount();
+		if(pre > 0 && IsDigit(tag[pre - 1]))
+			continue;
+		if(pre > 0 && tag[pre - 1] != '-' && tag[pre - 1] != '_' && tag[pre - 1] != '.'
+		   && tag[pre - 1] != 'v' && tag[pre - 1] != 'V')
+			continue;
+		hits << tag;
+	}
+	if(hits.GetCount() != 1)      // 0 = unknown, >1 = ambiguous: fail closed
+		return String();
+	viaTag = hits[0];
+	repoUrl = "https://" + repoPath;
+	return GitTagCommit(repoUrl, viaTag);
 }
 
 // NEUTRAL TIERING / DISPATCH HELPERS
@@ -1791,24 +1869,37 @@ bool SBOMContext::ExpandWinVcpkg()
 				}
 				// Pedigree anchor (runs after the resource loop).
 				{
-					String viaTag;
+					String viaTag, viaRepo;
 					String psha = VcpkgPedigreeCommit(m, viaTag);
+					bool inferred = false;
+					if(!psha.GetCount()) {
+						psha = VcpkgInferTagCommit(m, viaTag, viaRepo);
+						inferred = psha.GetCount() > 0;
+					}
 					if(psha.GetCount()) {
 						m.pedigreeCommits << psha;
-						if(viaTag.GetCount())
+						if(inferred)
+							m.pedigreeNotes =
+								"Upstream source state: tag '" + viaTag
+								+ "' inferred from component version via git ls-remote at SBOM generation time";
+						else if(viaTag.GetCount())
 							m.pedigreeNotes =
 								"Upstream source state resolved from tag '" + viaTag
 								+ "' via git ls-remote at SBOM generation time";
 						else
 							m.pedigreeNotes =
 								"Upstream source state declared by commit-pinned source distribution";
-						String repoPath, ref;
-						for(const auto& sd : m.sourceDistributions)
-							if(ParseGitRefURL(sd.a, repoPath, ref) &&
-							   !IsPortsTreeRef(repoPath)) {
-								m.pedigreeRepoUrl = "https://" + repoPath;
-								break;
-							}
+						if(inferred)
+							m.pedigreeRepoUrl = viaRepo;
+						else {
+							String repoPath, ref;
+							for(const auto& sd : m.sourceDistributions)
+								if(ParseGitRefURL(sd.a, repoPath, ref) &&
+								   !IsPortsTreeRef(repoPath)) {
+									m.pedigreeRepoUrl = "https://" + repoPath;
+									break;
+								}
+						}
 					}
 				}
 				break;
