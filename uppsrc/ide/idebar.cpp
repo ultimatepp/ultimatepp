@@ -1050,8 +1050,8 @@ void Ide::MainMenu(Bar& menu)
 		.Help("Informations, code browsing and assistance");
 	menu.Sub("AI", [this](Bar& bar) {
 		bar.Add(!designer, AK_AI, IdeImg::AI(), [this] { AIChat(); });
-		bar.Add("Create AI summary", [this] { AISummary(); });
-		bar.Add(GetAIIntentPath().GetCount(), "Edit project intent...", [this] { AIIntent(); });
+		bar.Add("Create AI summaries", [this] { AISummary(); });
+		bar.Add(GetAIPreferencesPath().GetCount(), "AI Programming preferences...", [this] { AIPreferences(); });
 		String pkg = GetActivePackage();
 		if(pkg.GetCount()) {
 			String summaries = SourcePath(pkg, "ai/summary.ai.txt");
