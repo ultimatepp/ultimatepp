@@ -733,7 +733,6 @@ public:
 	Button       ai_cancel;
 	FrameTop<DropList>   ai_list;
 	FrameRight<Button>   ai_new;
-	FrameLeft<DropList> ai_model;
 
 	// Formats editor's code with Ide format parameters
 	void FormatJSON_XML(bool xml);
@@ -1383,6 +1382,10 @@ public:
 	void     AIChat();
 	String   GetAIFileMap();
 	String   GetAISummaries();
+	String   GetAIProjectInstructions() const;
+	String   GetAIPreferencesPath() const;
+	String   GetAIInstructions() const;
+	void     AIPreferences();
 	void     AISummary();
 	void     SerializeAIChat(Stream& s);
 	void     SerializeAI(Stream& s);
@@ -1392,21 +1395,19 @@ public:
 	void     SaveAIChat();
 	bool     LoadAIChat(const String& id);
 	void     AILoadList();
-	void     SyncAIModels();
 	int      GetCurrentModel() const;
-	bool      AI_IDExists(const String& id);
-	void     AIModel();
+	bool     AI_IDExists(const String& id);
 
 	bool                      ai_diagnostics = false;
 	bool                      ai_fix_errors_shown = false;
 	String                    chatgpt_key;
-	String                    chatgpt_models;
 	String                    gemini_key;
-	String                    gemini_models;
 	
-	String                    current_ai_model;
+	String                    ai_model = "gpt-6-luna";
+	int                       ai_model_provider = CHATGPT;
 
 	String                    ai_chat_id;
+	bool                      ai_chat_open = false;
 	String                    ai_label;
 	String                    ai_prev;
 	String                    ai_qtf;

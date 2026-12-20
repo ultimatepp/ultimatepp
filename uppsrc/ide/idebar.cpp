@@ -1050,23 +1050,24 @@ void Ide::MainMenu(Bar& menu)
 		.Help("Informations, code browsing and assistance");
 	menu.Sub("AI", [this](Bar& bar) {
 		bar.Add(!designer, AK_AI, IdeImg::AI(), [this] { AIChat(); });
-		bar.Add("Create AI summary", [this] { AISummary(); });
+		bar.Add("Create AI summaries", [this] { AISummary(); });
+		bar.Add(GetAIPreferencesPath().GetCount(), "AI Programming preferences...", [this] { AIPreferences(); });
 		String pkg = GetActivePackage();
 		if(pkg.GetCount()) {
 			String summaries = SourcePath(pkg, "ai/summary.ai.txt");
 			bar.Add(FileExists(summaries), "Show header summary file of " + pkg,
 			        [this, summaries] { EditFile(summaries); });
 		}
-		bar.Sub("Diagnostic", [this](Bar& menu) {
-			menu.Add(FileExists(CacheFile("last_ai_request")), "Last request",
-			         [this] { EditFile(CacheFile("last_ai_request")); });
-			menu.Add(FileExists(CacheFile("last_ai_result.md")), "Last result (Markdown)",
-			         [this] { EditFile(CacheFile("last_ai_result.md")); });
-			menu.Add(FileExists(CacheFile("last_ai_result_qtf0")), "Last result (QTF before links)",
-			         [this] { EditFile(CacheFile("last_ai_result_qtf0")); });
-			menu.Add(FileExists(CacheFile("last_ai_result_qtf")), "Last result (QTF)",
-			         [this] { EditFile(CacheFile("last_ai_result_qtf")); });
-		});
+		if(ai_diagnostics)
+			bar.Sub("Diagnostic", [this](Bar& menu) {
+				auto AddMenuFile = [&](const char *text, const char *file) {
+					menu.Add(text, [&] { EditFile(CacheFile(file)); });
+				};
+				AddMenuFile("Last request", "last_ai_request");
+				AddMenuFile("Last result (Markdown)", "last_ai_result.md");
+				AddMenuFile("Last result (QTF before links)", "last_ai_result_qtf0");
+				AddMenuFile("Last result (QTF)", "last_ai_result_qtf");
+			});
 	});
 	menu.Add("Setup", THISBACK(Setup))
 		.Help("Paths, editor settings, connection to remote host");

@@ -208,7 +208,7 @@ void Ide::AISummary()
 				SaveChangedFile(npath, summary);
 			}
 		}
-	}
+	}w
 
 	if(ai_error.GetCount()) {
 		Exclamation("\1" + ai_error);

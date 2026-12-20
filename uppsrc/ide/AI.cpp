@@ -14,10 +14,7 @@ bool DocEditEnter::Key(dword key, int count)
 
 int Ide::GetCurrentModel() const
 {
-	for(String model : Split(gemini_models, ';'))
-		if(TrimBoth(model) == current_ai_model)
-			return GEMINI;
-	return CHATGPT;
+	return ai_model_provider;
 }
 
 bool Ide::AI_IDExists(const String& id)
@@ -49,7 +46,7 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 #endif
 
 	String prompt = prompt_;
-	
+
 	if(!CheckUtf8(prompt)) {
 		StringStream in(prompt_);
 		prompt.Clear();
@@ -83,7 +80,7 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 		ai_http.Url("https://generativelanguage.googleapis.com/v1beta/interactions?key="
 		            + UrlEncode(gemini_key));
 
-		request("model", current_ai_model)
+		request("model", ai_model)
 		       ("system_instruction", instructions)
 		       ("input", prompt);
 
@@ -94,7 +91,7 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 		ai_http.Url("https://api.openai.com/v1/responses")
 		       .Header("Authorization", "Bearer " + chatgpt_key);
 
-		request("model", current_ai_model)
+		request("model", ai_model)
 		       ("prompt_cache_key", "experimental_query")
 		       ("instructions", instructions)
 		       ("input", prompt)
@@ -106,7 +103,7 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 	}
 
 	ai_http.ContentType("application/json").Post(request);
-	
+
 	if(ai_diagnostics)
 		Upp::SaveFile(CacheFile("last_ai_request"), request);
 
@@ -232,6 +229,40 @@ String Ide::GetAISummaries()
 	return summaries;
 }
 
+String Ide::GetAIPreferencesPath() const
+{
+	return ConfigFile("ai_preferences.txt");
+}
+
+String Ide::GetAIProjectInstructions() const
+{
+	String instructions;
+	const Workspace& wspc = GetIdeWorkspace();
+	for(int i = 0; i < wspc.GetCount(); i++) {
+		const String& package = wspc[i];
+		for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" }) {
+			String text = LoadFile(SourcePath(package, name));
+			if(!IsNull(text) && text.GetCount())
+				instructions << "\n\n*PACKAGE INSTRUCTIONS (" << package << "/" << name << "):*\n" << text;
+		}
+	}
+	return instructions;
+}
+
+String Ide::GetAIInstructions() const
+{
+	String instructions = general_instructions;
+	instructions << GetAIProjectInstructions();
+	instructions << "\n\n*USER PREFERENCES FILE:*\n"
+	             << Nvl(LoadFile(GetAIPreferencesPath()), "No preferences yet");
+	return instructions;
+}
+
+void Ide::AIPreferences()
+{
+	EditFile(GetAIPreferencesPath());
+}
+
 String Ide::GetAIFileMap()
 {
 	String map = "*MAP OF SOURCE FILES*\n";
@@ -335,10 +366,12 @@ String Ide::general_instructions = R"(
 
 	7. Add file path and optionally line range when generating code.
     If generating code to add, replace, or delete, put `🖹file:line,count` on a separate line immediately before the fenced code block. Use the exact mapped path.
+    🖹must be the first character on the line.
     `line` is a 1-based line number in the original file.
     `count` is the number of original lines to replace, starting at `line`.
     If `count` is 0, insert immediately before `line`; to append at EOF, use one line past the last line.
     For deletion, use `count` > 0 and an empty code block.
+    For deletion patches, always include both fences around the empty code block and verify all patch fences are balanced.
     For multiple edits, use one header and code block per contiguous edit.
     Count against the original file, and list edits from highest line to lowest.
     Retrieve enough source to verify the line and count; do not guess.
@@ -346,11 +379,17 @@ String Ide::general_instructions = R"(
     Never use diff format. Use tabs for indentation
 
 
-	8. Always end every reply with a concise 🏷 summary line. Summary should have less than 30 characters.
+	8. Always end every reply with a concise 🏷 summary line. 🏷 must be the first character on the line. Summary should have less than 30 characters.
 
 	9. Before suggesting C++ code, check the enclosing scope for name hiding and verify the exact framework API. Prefer concise, idiomatic C++/U++ expressions over unnecessary scaffolding.
+
+	10. USER PREFERENCES FILE
+	The IDE supplies a user-wide programming preferences file. It is for durable preferences about how the user wants programming work done, not project descriptions, current tasks, or project history.
+	After every user correction to generated code, check whether it expresses a durable, generalizable programming preference. If it does, compare it with the preferences file and update it in the same response if needed; do not wait for the user to ask. If the preference is already present, say so rather than claiming it is newly recorded. Do not treat one-off task requirements as preferences.
+	For a new or updated file, end the response with the actual Unicode character 🔖 on its own line, followed immediately by the complete replacement file contents as plain text. Do not use a code fence or add commentary after the contents. 🔖 must be the first character on the line.
+	Use plain text for preferences, no formatting or .md.
 )";
-	
+
 void Ide::AILog(const String& text)
 {
 	String s = ~ai_prompt;
@@ -361,7 +400,7 @@ void Ide::AILog(const String& text)
 
 bool Ide::AI_DoMore()
 {
-	return AI_DoMore(general_instructions);
+	return AI_DoMore(GetAIInstructions());
 }
 
 bool Ide::AI_DoMore(const String& instructions)
@@ -417,10 +456,11 @@ bool Ide::AI_DoMore(const String& instructions)
 
 void Ide::AIPane()
 {
-	if(ai_pane.GetParent())
-		IdeRemoveRight(ai_pane);
-	else
+	ai_chat_open = !ai_pane.GetParent();
+	if(ai_chat_open)
 		IdeSetRight(ai_pane);
+	else
+		IdeRemoveRight(ai_pane);
 }
 
 void Ide::AIChat()
@@ -463,7 +503,7 @@ void Ide::AIPrompt2(const String& prompt)
 
 	ai_processing_prompt = true;
 	ai_request_start_ms = msecs();
-	AI_Start(general_instructions, p, ai_prev);
+	AI_Start(GetAIInstructions(), p, ai_prev);
 	ai_prompt.SetReadOnly();
 	ai_cancel.Show();
 	ai_animation.Show();
@@ -524,15 +564,36 @@ String Ide::AIResult()
 {
 	if(ai_diagnostics)
 		Upp::SaveFile(CacheFile("last_ai_result.md"), ai_result);
-	static String lbl("🏷");
-	int q = ai_result.Find(lbl);
-	if(q >= 0) {
-		ai_label = GetFileName(editfile) + ": " +
-		           Filter(ai_result.Mid(q + lbl.GetCount()), [](int c) { return c >= 0 ? c : 0; });
-		if(ai_chat_id.GetCount())
-			ai_label_cache.GetAdd(ai_chat_id) = ai_label;
-		SetAILabel();
-		ai_result.Trim(q);
+	String preferences;
+	auto FindMarker = [&](const char *marker) {
+		int q = ai_result.Find(marker);
+		return q > 0 ? ai_result[q - 1] == '\n' ? q : -1 : q;
+	};
+	for(;;) {
+		static String preferences_marker("🔖");
+		static String lbl("🏷");
+		int preferences_pos = FindMarker(preferences_marker);
+		int label_pos = FindMarker(lbl);
+		if(preferences_pos >= 0 && preferences_pos > label_pos) {
+			preferences = TrimBoth(ai_result.Mid(preferences_pos + preferences_marker.GetCount()));
+			ai_result.Trim(preferences_pos);
+			String path = GetAIPreferencesPath();
+			if(path.GetCount() && preferences.GetCount()) {
+				RealizePath(path);
+				Upp::SaveFile(path, preferences);
+			}
+		}
+		else
+		if(label_pos >= 0 && label_pos > preferences_pos) {
+			ai_label = GetFileName(editfile) + ": " +
+			           Filter(ai_result.Mid(label_pos + lbl.GetCount()), [](int c) { return c >= 0 ? c : 0; });
+			if(ai_chat_id.GetCount())
+				ai_label_cache.GetAdd(ai_chat_id) = ai_label;
+			SetAILabel();
+			ai_result.Trim(label_pos);
+		}
+		else
+			break;
 	}
 
 	struct FilePatch : Moveable<FilePatch> {
@@ -545,7 +606,7 @@ String Ide::AIResult()
 
 	for(;;) {
 		static String file("🖹");
-		int q = ai_result.Find(file);
+		int q = FindMarker(file);
 		if(q >= 0) {
 			int e = ai_result.Find('\n', q);
 			if(e >= 0) {
@@ -592,7 +653,7 @@ String Ide::AIResult()
 		}
 		break;
 	}
-	
+
 	String reply_id = AsString(Uuid::Create());
 
 	String qtf = "@@@[:" << reply_id << ": ";
@@ -636,6 +697,7 @@ String Ide::AIResult()
 	if(patches.GetCount()) {
 		String patched_files;
 		String error;
+		String apply_all_bundle;
 		for(const auto& m : ~patches) {
 			int q = ai_file.Find(m.key);
 			Vector<String> file;
@@ -667,7 +729,7 @@ String Ide::AIResult()
 				return a.line > b.line;
 			});
 			for(const FilePatch& p : m.value) {
-				if(p.count < 0 || p.line + p.count > file.GetCount() || p.line < 0) {
+				if(p.count < 0 || p.line > file.GetCount() - p.count || p.line < 0) {
 					error = "Invalid range";
 					break;
 				}
@@ -679,10 +741,16 @@ String Ide::AIResult()
 			else {
 				String hn = AsString(Uuid::Create());
 				Upp::SaveFile(CacheFile(hn), Join(file, "\n"));
-				qtf << "✧ [^$" << m.key << ":" << hn << "^ \1" << m.key << "\1]&";
+				String lnk = m.key + ":" + hn;
+				qtf << "✧ [^$" << lnk << "^ \1" << m.key << "\1]&";
+				MergeWith(apply_all_bundle, "|", lnk);
 			}
 		}
+		if(apply_all_bundle.GetCount())
+			qtf << "⯌ [^&" << apply_all_bundle << "^ `[apply all`]]&";
 	}
+	if(preferences.GetCount())
+		qtf << "[1@b `[Programming preferences file updated`]&]";
 	if(ai_output_tokens + ai_cached_tokens + ai_input_tokens + ai_thought_tokens) {
 		auto Fmt = [&](int n) -> String {
 			return n > 9999 ? String() << (n >> 10) << "K"
@@ -731,12 +799,10 @@ void Ide::AIAppendOutput(const String& qtf, bool verbs, bool scroll_end)
 		Verb("Explain");
 		ai_qtf << ", ";
 		Verb("Review");
-		if(error.GetCount()) {
-			ai_qtf << ", ";
+		if(error.GetCount())
 			ai_qtf << ", [^#Fix errors^ Fix errors]";
-		}
 	}
-	ai_fix_errors_shown = verbs && error.GetCount() > 0;
+	ai_fix_errors_shown = verbs && error.GetCount();
 	ai_output.SetQTF(ai_qtf);
 	if(scroll_end)
 		ai_output.ScrollEnd();
@@ -780,10 +846,72 @@ void Ide::AILink(const String& link)
 		ai_prev = response_id;
 		AIAppendOutput(Null);
 		ai_prompt <<= Null;
-		ai_model.Enable(false);
 		SaveAIChat();
 		AILoadList();
 		ai_prompt.SetFocus();
+		return;
+	}
+	if(*link == '&') {
+		VectorMap<String, String> files;
+		for(String f : Split(link.Mid(1), '|')) {
+			String path, cache_id;
+			if(!SplitTo(f, ':', path, cache_id)) {
+				Exclamation("Internal error.");
+				return;
+			}
+			
+			String content = LoadFile(CacheFile(cache_id));
+			if(content.IsVoid()) {
+				Exclamation("Generated file content expired.");
+				return;
+			}
+			
+			if(IsFullPath(path) || path.Find("..") >= 0 ||
+			   !cache_id.GetCount() || IsFullPath(cache_id) || cache_id.Find("..") >= 0) {
+			    Exclamation("Invalid file path in apply-all data");
+				return;
+			}
+
+			String target;
+			for(String n : GetUppDirs()) {
+				String orig = n + "/" + path;
+				if(FileExists(orig)) {
+					target = orig;
+					break;
+				}
+			}
+			if(!target.GetCount())
+				for(String n : GetUppDirs()) {
+					String orig = n + "/" + path;
+					if(DirectoryExists(GetFileFolder(orig))) {
+						target = orig;
+						break;
+					}
+				}
+
+			if(!target.GetCount()) {
+				Exclamation("Target directory not found for " + path);
+				return;
+			}
+
+			files.GetAdd(target) = content;
+		}
+
+		if(!files.GetCount()) {
+			Exclamation("No generated files to apply");
+			return;
+		}
+
+		if(!PromptYesNo(String() << "Apply all files (" << files.GetCount() << ") directly?&"
+		                "This overwrites the target files."))
+			return;
+
+		for(int i = 0; i < files.GetCount(); i++)
+			if(!Upp::SaveFile(files.GetKey(i), files[i])) {
+				Exclamation("Failed to write " + files.GetKey(i) +
+				            ".&Some files may already have been applied.");
+				return;
+			}
 		return;
 	}
 	if(*link == '$') {
@@ -877,7 +1005,6 @@ void Ide::AINew()
 	ai_file.Clear();
 	ai_chat_id = AsString(Uuid::Create());
 	AIAppendOutput(Null);
-	ai_model.Enable();
 	ai_prompt <<= Null;
 }
 
@@ -944,38 +1071,7 @@ void Ide::AILoadList()
 	SetAILabel();
 }
 
-void Ide::SyncAIModels()
-{
-	ai_model.ClearList();
-	if(chatgpt_key.GetCount())
-		for(String model : Split(chatgpt_models, ';')) {
-			model = TrimBoth(model);
-			if(model.GetCount())
-				ai_model.Add(model);
-		}
-	if(gemini_key.GetCount()) {
-		if(ai_model.GetCount())
-			ai_model.AddSeparator();
-		for(String model : Split(gemini_models, ';')) {
-			model = TrimBoth(model);
-			if(model.GetCount())
-				ai_model.Add(model);
-		}
-	}
 
-	if(ai_model.HasKey(current_ai_model))
-		ai_model <<= current_ai_model;
-	else {
-		ai_model.GoBegin();
-		AIModel();
-	}
-	ai_model.Enable(IsNull(ai_prev));
-}
-
-void Ide::AIModel()
-{
-	current_ai_model = ~ai_model;
-}
 
 void Ide::AIList()
 {

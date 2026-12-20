@@ -160,6 +160,9 @@ void Ide::SetMain(const String& package)
 {
 	FlushFile();
 	SaveWorkspace();
+	if(ai_pane.GetParent())
+		IdeRemoveRight(ai_pane);
+	ai_chat_open = false;
 	transferfilecache.Clear();
 	main = package;
 	export_dir = GetHomeDirFile(main);
@@ -203,6 +206,8 @@ void Ide::SetMain(const String& package)
 	if(!LoadAIChat(ai_chat_id))
 		AINew();
 	AILoadList();
+	if(ai_chat_open)
+		IdeSetRight(ai_pane);
 }
 
 void Ide::Exit()
