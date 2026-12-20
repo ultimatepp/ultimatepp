@@ -1051,6 +1051,7 @@ void Ide::MainMenu(Bar& menu)
 	menu.Sub("AI", [this](Bar& bar) {
 		bar.Add(!designer, AK_AI, IdeImg::AI(), [this] { AIChat(); });
 		bar.Add("Create AI summaries", [this] { AISummary(); });
+		bar.Add("Summarize resource directory...", [this] { AIResourceSummary(); });
 		bar.Add(GetAIPreferencesPath().GetCount(), "AI Programming preferences...", [this] { AIPreferences(); });
 		String pkg = GetActivePackage();
 		if(pkg.GetCount()) {

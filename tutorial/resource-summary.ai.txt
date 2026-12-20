@@ -1,0 +1,55 @@
+//CoreTutorial/Algo.cpp, //CoreTutorial/Any.cpp, //CoreTutorial/Array.cpp, //CoreTutorial/AsString.cpp, //CoreTutorial/Async.cpp, //CoreTutorial/Bidirectional.cpp, //CoreTutorial/CapturingContainers.cpp, //CoreTutorial/ClientTypes.cpp, //CoreTutorial/CoLoop.cpp, //CoreTutorial/CombineHash.cpp, //CoreTutorial/Compare.cpp, //CoreTutorial/ConditionVariable.cpp, //CoreTutorial/CoPartition.cpp, //CoreTutorial/CoreTutorial.upp, //CoreTutorial/CoWork.cpp, //CoreTutorial/DateTime.cpp, //CoreTutorial/Function.cpp, //CoreTutorial/help.qtf, //CoreTutorial/Index.cpp, //CoreTutorial/IndexClient.cpp, //CoreTutorial/init, //CoreTutorial/InVector.cpp, //CoreTutorial/Logging.cpp, //CoreTutorial/Map.cpp, //CoreTutorial/Mutex.cpp, //CoreTutorial/Null.cpp, //CoreTutorial/One.cpp, //CoreTutorial/Parallel.cpp, //CoreTutorial/PolyArray.cpp, //CoreTutorial/Ranges.cpp, //CoreTutorial/Serialize.cpp, //CoreTutorial/Sort.cpp, //CoreTutorial/SortedMap.cpp, //CoreTutorial/SpecialStream.cpp, //CoreTutorial/Stream.cpp, //CoreTutorial/String.cpp, //CoreTutorial/StringBuffer.cpp, //CoreTutorial/test.txt, //CoreTutorial/Thread.cpp, //CoreTutorial/ToDo.cpp, //CoreTutorial/Transfer.cpp, //CoreTutorial/Tuple.cpp, //CoreTutorial/Tutorial.cpp, //CoreTutorial/Tutorial.h, //CoreTutorial/tutorial2.cpp, //CoreTutorial/Value.cpp, //CoreTutorial/Value2.cpp, //CoreTutorial/ValueArrayMap.cpp, //CoreTutorial/Vector.cpp, //CoreTutorial/Vector2.cpp, //CoreTutorial/WString.cpp: U++ Core tutorial sources and documentation demonstrating core value types, containers, ranges, algorithms, streams, serialization, and multithreading.
+//Draw01/Draw01.upp, //Draw01/main.cpp: A U++ GUI sample illustrating basic 2D drawing primitives, images, and styled text in a window.
+//Draw02/Draw02.upp, //Draw02/main.cpp: A U++ GUI example demonstrating drawing offsets, clipping regions, and restoring drawing state.
+//Draw03/Draw03.upp, //Draw03/main.cpp: A U++ GUI demo exploring font selection, character metrics, and positioned text rendering.
+//Draw04/Draw04.upp, //Draw04/main.cpp: A U++ GUI demo recording drawing commands into a Drawing and rendering it at different sizes.
+//Draw05/Draw05.upp, //Draw05/main.cpp: A U++ GUI example creating an alpha-masked image with ImageDraw and displaying it in a window.
+//Draw06/Draw06.upp, //Draw06/main.cpp: A U++ printing example that opens a printer job and renders large text across two pages.
+//Grid01/Grid01.upp, //Grid01/main.cpp: A basic U++ GridCtrl GUI demo showing editable columns, sample rows, cell updates, and row interaction.
+//Gui01/Gui01.upp, //Gui01/main.cpp: A minimal U++ GUI application demonstrating the GUI entry point and a “Hello world” dialog.
+//Gui02/Gui02.upp, //Gui02/main.cpp: A minimal U++ GUI application that creates and displays an empty top-level window.
+//Gui03/Gui03.upp, //Gui03/main.cpp: A U++ GUI demo configuring a top-level window’s title, resizability, zooming, and initial size.
+//Gui04/Gui04.upp, //Gui04/main.cpp: A U++ GUI example customizing a window’s paint handler to draw a background and styled text.
+//Gui05a/Gui05a.upp, //Gui05a/main.cpp: A U++ GUI demo responding to mouse clicks and movement by displaying pointer coordinates in the window.
+//Gui05b/Gui05b.upp, //Gui05b/main.cpp: A U++ GUI example handling arrow-key input and updating the window with the pressed direction.
+//Gui06/Gui06.upp, //Gui06/main.cpp: A U++ GUI demo that opens additional independent windows when clicked and manages their event loop and closing.
+//Gui07a/Gui07a.upp, //Gui07a/main.cpp: A U++ GUI example adding a menu bar with a submenu and a confirmation-based exit command.
+//Gui07b/Gui07b.upp, //Gui07b/main.cpp: A U++ GUI menu-bar example defining a submenu and confirmation-based exit action inline with lambdas.
+//Gui08/Gui08.upp, //Gui08/main.cpp: A U++ GUI example displaying a right-click context menu with a confirmation-based exit command.
+//Gui09/Gui09.upp, //Gui09/main.cpp: A U++ GUI demo building a right-click menu dynamically, reporting selected items, and offering an exit action.
+//Gui10/Gui10.upp, //Gui10/icon.ico, //Gui10/images.iml, //Gui10/main.cpp: A U++ GUI example adding an embedded image icon to a menu command using image resources.
+//Gui11/Gui11.upp, //Gui11/icon.ico, //Gui11/images.iml, //Gui11/main.cpp: A U++ GUI demo featuring a menu bar and toolbar with image-backed actions and exit confirmation.
+//Gui12/Gui12.upp, //Gui12/icon.ico, //Gui12/images.iml, //Gui12/main.cpp: A U++ GUI example combining menus, a toolbar, status-bar help hints, decorative frames, and image-backed commands.
+//Gui13/Gui13.upp, //Gui13/main.cpp: A U++ GUI demo adding a button control and handling its click event with a dialog.
+//Gui14/Gui14.upp, //Gui14/main.cpp: A U++ GUI layout demo showing logical positioning and resizing of child buttons relative to a window.
+//Gui14a/Gui14a.upp, //Gui14a/main.cpp: A U++ GUI layout example demonstrating anchored child controls with a minimum window size.
+//Gui15/Gui15.upp, //Gui15/main.cpp: A U++ GUI example showing font-scaled logical coordinates for sizing and positioning a button.
+//Gui16a/dlg.lay, //Gui16a/Gui16a.upp, //Gui16a/main.cpp: A U++ GUI example defining a dialog layout with a label, text field, and option control, then loading it into a window.
+//Gui16b/dlg.lay, //Gui16b/Gui16b.upp, //Gui16b/main.cpp: A U++ GUI layout demo showing a dialog layout used with explicitly qualified types rather than a global U++ namespace import.
+//Gui17a/Gui17a.upp, //Gui17a/main.cpp: A U++ GUI example setting and retrieving an EditString’s value, then displaying it after the window closes.
+//Gui17b/Gui17b.upp, //Gui17b/main.cpp: A U++ GUI example demonstrating operator-based assignment to and retrieval of an EditString’s value.
+//Gui18/Gui18.upp, //Gui18/main.cpp: A U++ GUI example validating an EditDate control on window acceptance and displaying the accepted date.
+//Gui19/Gui19.upp, //Gui19/main.cpp: A U++ GUI demo comparing editable, disabled, and read-only date fields and checking whether a field was modified.
+//Gui20a/Gui20a.upp, //Gui20a/main.cpp: A U++ GUI example showing a button that breaks a modal window loop with a custom return value.
+//Gui20b/Gui20b.upp, //Gui20b/main.cpp: A U++ GUI example using Breaker to end a modal window loop with a custom return value.
+//Gui20c/Gui20c.upp, //Gui20c/main.cpp: A U++ modal dialog example using OK and Cancel controls to accept or reject input and return standard result codes.
+//Gui20d/Gui20d.lay, //Gui20d/Gui20d.upp, //Gui20d/main.cpp, //Gui20d/myapp.lay: A U++ layout-based modal dialog example with a date field and standard OK/Cancel handling.
+//Gui21/Gui21.lay, //Gui21/Gui21.upp, //Gui21/gui21.usc, //Gui21/main.cpp: A U++ GUI example defining a custom clickable counter widget and embedding it in a generated window layout.
+//Gui22/Gui22.upp, //Gui22/main.cpp: A U++ GUI demo opening and closing a non-modal dialog from a main window, with controls in both windows.
+//Gui23/Gui23.upp, //Gui23/main.cpp, //Gui23/myapp.lay: A U++ GUI demo using timer callbacks to periodically redraw a randomly positioned, colored rectangle with start/stop controls.
+//Gui24/Gui24.t, //Gui24/Gui24.upp, //Gui24/main.cpp: A U++ GUI internationalization demo translating window titles and text using language catalogs and system locale detection.
+//Image01/Image01.upp, //Image01/images.iml, //Image01/main.cpp: A U++ GUI example displaying a bundled image resource and sizing its window based on the image dimensions.
+//Image02a/icon.ico, //Image02a/Image02a.upp, //Image02a/images.iml, //Image02a/main.cpp: A U++ image-list demo showing indexed resource access, ID lookup, and replacing images at runtime.
+//Image02b/icon.ico, //Image02b/Image02b.upp, //Image02b/images.iml, //Image02b/main.cpp: A U++ GUI demo iterating and displaying images and identifiers through an injected Iml image-list reference.
+//Image03/Image03.upp, //Image03/main.cpp: A U++ GUI example creating an alpha-blended image with ImageBuffer and modifying its pixels on mouse click.
+//Image04/Image04.upp, //Image04/main.cpp: A U++ image viewer that opens common raster formats through a file picker and displays the selected image.
+//Image05/Image05.upp, //Image05/main.cpp: A U++ utility that reads a selected raster image scanline by scanline, converts it to grayscale, and writes an encoded output image.
+//Image06/Image06.upp, //Image06/main.cpp: A U++ GUI performance demo comparing uncached and cached generation of colored ball images during repainting.
+//Network01/main.cpp, //Network01/Network01.upp: A U++ console example fetching country and capital data via HTTPS, parsing JSON, and reporting results or errors.
+//Network02/Network02.cpp, //Network02/Network02.upp: A U++ console server exposing a simple REST endpoint that returns a JSON list of countries over HTTP.
+//Sql01/main.cpp, //Sql01/Sql01.upp: A U++ SQLite console example opening a database session and querying the current date.
+//Sql02/main.cpp, //Sql02/Sql02.upp: A U++ SQLite console demo using a global database session to execute parameterized statements and inspect query results.
+//Sql03/main.cpp, //Sql03/Sql03.upp: A U++ SQLite example using SqlExp expressions and SqlId fields to insert records and fetch selected columns.
+//Sql04/main.cpp, //Sql04/MyApp.h, //Sql04/MyApp.sch, //Sql04/Sql04.upp: A U++ SQLite example defining a table schema, applying schema upgrades, and inserting and querying records.
+//Sql05/main.cpp, //Sql05/MyApp.h, //Sql05/MyApp.sch, //Sql05/Sql05.upp: A U++ SQLite demo defining tables in a schema file, generating SQL identifiers, applying upgrades, and querying records.
+//Sql06/main.cpp, //Sql06/MyApp.h, //Sql06/MyApp.sch, //Sql06/Sql06.upp: A U++ SQLite example using schema-generated row structures to insert and fetch table records.
