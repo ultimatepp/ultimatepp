@@ -14,10 +14,7 @@ bool DocEditEnter::Key(dword key, int count)
 
 int Ide::GetCurrentModel() const
 {
-	for(String model : Split(gemini_models, ';'))
-		if(TrimBoth(model) == current_ai_model)
-			return GEMINI;
-	return CHATGPT;
+	return ai_model_provider;
 }
 
 bool Ide::AI_IDExists(const String& id)
@@ -83,7 +80,7 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 		ai_http.Url("https://generativelanguage.googleapis.com/v1beta/interactions?key="
 		            + UrlEncode(gemini_key));
 
-		request("model", current_ai_model)
+		request("model", ai_model)
 		       ("system_instruction", instructions)
 		       ("input", prompt);
 
@@ -94,7 +91,7 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 		ai_http.Url("https://api.openai.com/v1/responses")
 		       .Header("Authorization", "Bearer " + chatgpt_key);
 
-		request("model", current_ai_model)
+		request("model", ai_model)
 		       ("prompt_cache_key", "experimental_query")
 		       ("instructions", instructions)
 		       ("input", prompt)
@@ -237,9 +234,25 @@ String Ide::GetAIPreferencesPath() const
 	return ConfigFile("ai_preferences.txt");
 }
 
+String Ide::GetAIProjectInstructions() const
+{
+	String instructions;
+	const Workspace& wspc = GetIdeWorkspace();
+	for(int i = 0; i < wspc.GetCount(); i++) {
+		const String& package = wspc[i];
+		for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" }) {
+			String text = LoadFile(SourcePath(package, name));
+			if(!IsNull(text) && text.GetCount())
+				instructions << "\n\n*PACKAGE INSTRUCTIONS (" << package << "/" << name << "):*\n" << text;
+		}
+	}
+	return instructions;
+}
+
 String Ide::GetAIInstructions() const
 {
 	String instructions = general_instructions;
+	instructions << GetAIProjectInstructions();
 	instructions << "\n\n*USER PREFERENCES FILE:*\n"
 	             << Nvl(LoadFile(GetAIPreferencesPath()), "No preferences yet");
 	return instructions;
@@ -358,6 +371,7 @@ String Ide::general_instructions = R"(
     `count` is the number of original lines to replace, starting at `line`.
     If `count` is 0, insert immediately before `line`; to append at EOF, use one line past the last line.
     For deletion, use `count` > 0 and an empty code block.
+    For deletion patches, always include both fences around the empty code block and verify all patch fences are balanced.
     For multiple edits, use one header and code block per contiguous edit.
     Count against the original file, and list edits from highest line to lowest.
     Retrieve enough source to verify the line and count; do not guess.
@@ -442,10 +456,11 @@ bool Ide::AI_DoMore(const String& instructions)
 
 void Ide::AIPane()
 {
-	if(ai_pane.GetParent())
-		IdeRemoveRight(ai_pane);
-	else
+	ai_chat_open = !ai_pane.GetParent();
+	if(ai_chat_open)
 		IdeSetRight(ai_pane);
+	else
+		IdeRemoveRight(ai_pane);
 }
 
 void Ide::AIChat()
@@ -831,7 +846,6 @@ void Ide::AILink(const String& link)
 		ai_prev = response_id;
 		AIAppendOutput(Null);
 		ai_prompt <<= Null;
-		ai_model.Enable(false);
 		SaveAIChat();
 		AILoadList();
 		ai_prompt.SetFocus();
@@ -991,7 +1005,6 @@ void Ide::AINew()
 	ai_file.Clear();
 	ai_chat_id = AsString(Uuid::Create());
 	AIAppendOutput(Null);
-	ai_model.Enable();
 	ai_prompt <<= Null;
 }
 
@@ -1058,38 +1071,7 @@ void Ide::AILoadList()
 	SetAILabel();
 }
 
-void Ide::SyncAIModels()
-{
-	ai_model.ClearList();
-	if(chatgpt_key.GetCount())
-		for(String model : Split(chatgpt_models, ';')) {
-			model = TrimBoth(model);
-			if(model.GetCount())
-				ai_model.Add(model);
-		}
-	if(gemini_key.GetCount()) {
-		if(ai_model.GetCount())
-			ai_model.AddSeparator();
-		for(String model : Split(gemini_models, ';')) {
-			model = TrimBoth(model);
-			if(model.GetCount())
-				ai_model.Add(model);
-		}
-	}
 
-	if(ai_model.HasKey(current_ai_model))
-		ai_model <<= current_ai_model;
-	else {
-		ai_model.GoBegin();
-		AIModel();
-	}
-	ai_model.Enable(IsNull(ai_prev));
-}
-
-void Ide::AIModel()
-{
-	current_ai_model = ~ai_model;
-}
 
 void Ide::AIList()
 {

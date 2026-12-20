@@ -499,11 +499,26 @@ void Ide::SetupFormat() {
 		(ide.update_icon, macos_update_icon)
 		
 		(ai.chatgpt_key, chatgpt_key)
-		(ai.chatgpt_models, chatgpt_models)
 		(ai.gemini_key, gemini_key)
-		(ai.gemini_models, gemini_models)
+		(ai.model_provider, ai_model_provider)
+		(ai.model, ai_model)
 		(ai.diagnostics, ai_diagnostics)
 	;
+	auto SyncAIModelList = [&] {
+		ai.model.ClearList();
+		bool found = false;
+		bool gemini = ~ai.model_provider == GEMINI;
+		for(String name :
+			Split(gemini ? "gemini-3.5-flash-lite;gemini-3.6-flash;gemini-3.8-flash;gemini-4-hydrogen;gemini-4-neon;gemini-4-carbon"
+			             : "gpt-6-luna;gpt-6.1-terra;gpt-6.2-sol;gpt-6.3-astra", ';')) {
+			ai.model.AddList(name);
+			if(~ai.model == name)
+				found = true;
+		}
+		if(!found)
+			ai.model <<= gemini ? "gemini-3.8-flash" : "gpt-6-luna";
+	};
+	SyncAIModelList();
 
 #ifdef PLATFORM_WIN32
 	extern bool no_vcpkg_install;
@@ -529,6 +544,8 @@ void Ide::SetupFormat() {
 	hlt.hl_restore <<= dlg.Breaker(333);
 	hlt.hl_restore_white <<= dlg.Breaker(334);
 	hlt.hl_restore_dark <<= dlg.Breaker(335);
+
+	ai.model_provider << [&] { SyncAIModelList(); }; // needs to be after rtvr <<=
 	
 	for(auto sk : GetAllChSkins())
 		ide.chstyle.Add(ide.chstyle.GetCount(), sk.b);
@@ -553,7 +570,6 @@ void Ide::SetupFormat() {
 		f1.Set(def.font1);
 		f2.Set(def.font2);
 	};
-
 	
 	for(;;) {
 		int c = dlg.Run();
@@ -627,7 +643,6 @@ void Ide::SetupFormat() {
 	FileSetTime(ConfigFile("version"), ToTime(~ide.showtimeafter));
 	FinishConfig();
 	SaveConfig();
-	SyncAIModels();
 	
 	auto v = GetAllChSkins();
 	Ctrl::SetSkin(v[clamp(chstyle, 0, v.GetCount() - 1)].a);
