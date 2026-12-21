@@ -1062,10 +1062,10 @@ void Ide::MainMenu(Bar& menu)
 		if(ai_diagnostics)
 			bar.Sub("Diagnostic", [this](Bar& menu) {
 				auto AddMenuFile = [&](const char *text, const char *file) {
-					menu.Add(text, [&] { EditFile(CacheFile(file)); });
+					menu.Add(text, [=] { EditFile(CacheFile(file)); });
 				};
 				auto AddGeneratedFile = [&](const char *text, const char *file, String content) {
-					menu.Add(text, [this, file, content] {
+					menu.Add(text, [this, text, file, content] {
 						String path = CacheFile(file);
 						Upp::SaveFile(path, content);
 						EditFile(path);
