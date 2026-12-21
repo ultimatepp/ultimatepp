@@ -617,6 +617,17 @@ String Ide::AIResult()
 	};
 
 	VectorMap<String, Vector<FilePatch>> patches;
+	
+	auto IsLineStart = [&](int pos) {
+		while(pos > 0) {
+			int c = ai_result[--pos];
+			if(c == '\n')
+				return true;
+			if(c != ' ' && c != '\t')
+				return false;
+		}
+		return true;
+	};
 
 	for(;;) {
 		static String file("🖹");
@@ -626,8 +637,15 @@ String Ide::AIResult()
 			if(e >= 0) {
 				int c1 = ai_result.Find("```", e);
 				if(c1 >= 0) {
-					int c2 = ai_result.FindAfter("```", c1 + 3);
-					if(c2 >= 0) {
+					int c2 = c1 + 3;
+					for(;;) {
+						c2 = ai_result.Find("```", c2);
+						if(c2 < 0 || IsLineStart(c2))
+							break;
+						c2 += 3; // ``` was part of code, e.g. s = "```";
+					}
+					if(IsLineStart(c2) && c2 >= 0) {
+						c2 += 3;
 						String path = ai_result.Mid(q, e - q);
 						int li = path.Find(':');
 						if(li >= 0) {
@@ -771,7 +789,7 @@ String Ide::AIResult()
 		if(generated_count) {
 			qtf << "[2 ✧[^&" << apply_all_bundle << "^ \1" << names << "\1";
 			if(generated_count > 5)
-				qtf << " and " << generated_count - 5 << "more";
+				qtf << " and " << generated_count - 5 << " more";
 			qtf << "&&]]";
 		}
 	}
@@ -1074,6 +1092,7 @@ void Ide::AINew()
 	ai_chat_id = AsString(Uuid::Create());
 	AIAppendOutput(Null);
 	ai_prompt <<= Null;
+	ai_prompt.SetFocus();
 }
 
 String AiChatFilename(const String& id)
@@ -1115,8 +1134,6 @@ void Ide::AILoadList()
 	Sort(chats, [](const auto& a, const auto& b) {
 		return a.a > b.a;
 	});
-	if(chats.GetCount() > 100)
-		chats.Trim(100);
 	for(const auto& ch : chats) {
 		String p = ch.b;
 		String id = GetFileTitle(p);
@@ -1134,12 +1151,12 @@ void Ide::AILoadList()
 			}
 			if(label.GetCount())
 				ai_list.Add(id, label);
+			if(ai_list.GetCount() >= 100)
+				break;
 		}
 	}
 	SetAILabel();
 }
-
-
 
 void Ide::AIList()
 {

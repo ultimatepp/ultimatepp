@@ -1071,7 +1071,7 @@ void Ide::MainMenu(Bar& menu)
 						EditFile(path);
 					});
 				};
-				AddGeneratedFile("Chat instructions", "last_ai_instructions", GetAIInstructions());
+				AddGeneratedFile("Instructions", "last_ai_instructions", GetAIInstructions());
 				AddGeneratedFile("Source file map", "last_ai_file_map", GetAIFileMap());
 				AddGeneratedFile("Header summaries", "last_ai_summaries", GetAISummaries());
 				AddMenuFile("Last request", "last_ai_request");
