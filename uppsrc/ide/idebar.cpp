@@ -1054,7 +1054,7 @@ void Ide::MainMenu(Bar& menu)
 		bar.Add("Summarize resource directory...", [this] { AIResourceSummary(); });
 		bar.Add(GetAIPreferencesPath().GetCount(), "AI Programming preferences...", [this] { AIPreferences(); });
 		String pkg = GetActivePackage();
-		if(pkg.GetCount()) {
+		if(pkg.GetCount() && *pkg != '<') {
 			String summaries = SourcePath(pkg, "ai/summary.ai.txt");
 			bar.Add(FileExists(summaries), "Show header summary file of " + pkg,
 			        [this, summaries] { EditFile(summaries); });
@@ -1078,6 +1078,18 @@ void Ide::MainMenu(Bar& menu)
 				AddMenuFile("Last result (Markdown)", "last_ai_result.md");
 				AddMenuFile("Last result (QTF before links)", "last_ai_result_qtf0");
 				AddMenuFile("Last result (QTF)", "last_ai_result_qtf");
+				menu.Add("Reapply results", [this] {
+					String raw = LoadFile(CacheFile("last_ai_result.md"));
+					if(raw.IsVoid()) {
+						Exclamation("No saved AI result to reapply");
+						return;
+					}
+					if(!ai_pane.GetParent())
+						AIPane();
+					ai_result = raw;
+					AIAppendOutput(AIResult());
+					SaveAIChat();
+				});
 			});
 	});
 	menu.Add("Setup", THISBACK(Setup))
