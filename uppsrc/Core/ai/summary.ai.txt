@@ -1,43 +1,86 @@
-Core/Core.h: Core/Core.h sets the U++ version and build/platform configuration, includes platform and runtime dependencies, then acts as an umbrella header for the Core API in namespace Upp. ⚡Core/Core.h:1-451
-
-🏷 Core umbrella header
-Core/config.h: `Core/config.h` sets compiler, OS, CPU, endianness, and alignment macros; detects C++11–20 support; and defines `WCHAR32`. It includes U++ configuration and optional `main.conf.h`, and rejects unsupported big-endian CPUs. ⚡Core/config.h:1-217
-
-🏷 Platform configuration header
-Core/Defs.h: Core/Defs.h defines U++’s foundational platform macros and types, panic/assert handling, static initialization and exit helpers, null-value utilities, move/copy helpers, and CPU/memory declarations. ⚡Core/Defs.h:3-315
-
-🏷 Core definitions header
-Core/Ops.h: `Core/Ops.h` provides low-level, platform-specific endian conversion and unaligned read/write helpers, plus hash folding, integer bit-count and range utilities, and 64-bit carry-add and wide-multiply operations. ⚡Core/Ops.h:1-361
-
-🏷 Header overview
-Core/Fn.h: Defines constexpr helpers for min/max/clamp, argument lookup and decoding, and indexed selection; also provides variadic argument iteration, iterator set/get, gather/scatter utilities, plus deprecated `minmax`. ⚡Core/Fn.h:9-149
-
-🏷 Fn.h utilities
-Core/Mem.h: `Core/Mem.h` provides memory fill, copy, compare, count, and hash helpers. SIMD-specific implementations are enabled by `CPU_SIMD`; otherwise it uses scalar loops or standard C library functions. ⚡Core/Mem.h:1-4 ⚡Core/Mem.h:478-508 ⚡Core/Mem.h:741-813
-
-🏷 Memory helper overview
-Core/SIMD_SSE2.h: Implements SSE2 wrappers for four-lane floats and 8/16/32-bit integer vectors, with load/store, arithmetic, comparisons, mask queries, conversions, packing, unpacking, and lane-broadcast helpers. ⚡Core/SIMD_SSE2.h:3-214
-
-🏷 SSE2 vector wrappers
-Core/SIMD_NEON.h: ARM NEON SIMD compatibility layer: wraps 128-bit float and integer vectors with loads/stores, arithmetic, comparisons, masks, conversions, packing, and lane-broadcast helpers for the project’s vector API. ⚡Core/SIMD_NEON.h:1-293
-
-🏷 NEON SIMD wrappers
-Core/Atomic.h: `Atomic` aliases `std::atomic<int>`. `AtomicInc` and `AtomicDec` atomically increment or decrement the referenced value and return its updated value. ⚡Core/Atomic.h:1-4
-
-🏷 Atomic helpers
-Core/FilterStream.h: `InFilterStream` and `OutFilterStream` adapt streams through filter callbacks, handling buffered input/output and lifecycle events; the output wrapper also tracks bytes written. ⚡Core/FilterStream.h:1-88
-
-🏷 Stream filter wrappers
-Core/FileMapping.h: `FileMapping` opens or creates a file, maps byte ranges, and exposes the mapped bytes through pointer, iterator, and indexing APIs. It tracks file and mapping sizes/offsets and closes automatically on destruction. ⚡Core/FileMapping.h:3-35
-
-🏷 File mapping API
-Core/Vcont.h: ⚡GET Core/Vcont.h🏷 Awaiting header source
-Core/Tuple.h: `Upp::Tuple` builds tuple types of up to four elements, with indexed/type-based access, comparisons, hashing, serialization, and structured-binding support. Helpers provide construction, lookup, and reference ties. ⚡Core/Tuple.h:1-274
-
-🏷 Tuple header summary
-Core/Topic.h: Defines `Topic` and `TopicLink` records, with string conversions and a validity check. Declares helpers to format and parse links, retrieve topics by path or package/group/name (including localized topics), and access the topic index. ⚡Core/Topic.h:4-30
-
-🏷 Topic header summary
-Core/dli_header.h: `Core/dli.h` defines macros and a `DLLTYPE` wrapper for declaring and loading DLL functions/data. `Load()` resolves entries listed in `DLIHEADER`; `Force()` exits if loading fails, and `Free()` unloads the library. ⚡Core/dli.h:38-65 ⚡Core/dli.h:114-176
-
-🏷 DLL loader header
+Core/Core.h: Umbrella header configuring platform, compiler, threading, SIMD and diagnostics, then importing U++ core facilities for containers, strings, I/O, dates, values, networking, parsing, concurrency, and utilities.
+Core/config.h: Loads build configuration, detects compiler, operating system and CPU, and defines platform, architecture, endianness, alignment and C++ standard feature macros, plus Flatpak and 32-bit `wchar_t` settings.
+Core/Defs.h: Defines core macros, assertions and panic hooks, initialization/exit helpers, fixed-width aliases, null sentinels, move/copy utilities and CPU/memory queries; enables U++ heap support when configured.
+Core/Ops.h: Requires little-endian CPUs; provides endian swaps and unaligned reads/writes, hash folding, integer saturation and bit-count/scan helpers, plus 64-bit carry addition and multiplication.
+Core/Fn.h: Provides constexpr variadic `min`/`max`, `clamp`, argument lookup/decoding and indexed selection, plus helpers to apply functions across arguments and gather/scatter values through iterators; retains deprecated `minmax`.
+Core/Mem.h: Provides optimized and scalar memory primitives for filling, copying and comparing byte/word/dword/qword blocks, typed helpers, lexicographic comparison, hashing and element counting, with SIMD paths where available.
+Core/SIMD_SSE2.h: Implements SSE2-backed 128-bit float and integer vectors (8-, 16- and 32-bit lanes), with load/store, arithmetic, bitwise and comparison operations, mask queries, broadcasts, conversions, packing and unpacking.
+Core/SIMD_NEON.h: Implements ARM NEON 128-bit float and 8-, 16- and 32-bit integer vectors, with memory access, arithmetic, bitwise/comparison operations, mask queries, broadcasts, conversions and lane packing/unpacking.
+Core/Atomic.h: Aliases `Atomic` to `std::atomic<int>` and provides inline `AtomicInc` and `AtomicDec` helpers that atomically adjust it and return the updated value.
+Core/Mt.h: Defines cross-platform threads, semaphores, mutexes, read/write locks and condition variables, with RAII guards, once-only and lazy initialization, spinlocks and optional mutex profiling.
+Core/Heap.h: Declares the configurable U++ heap, allocation and tiny-block helpers, usage limits and memory profiles, with diagnostics and leak tracking; provides standard allocation and no-op diagnostics when the custom heap is disabled.
+Core/HeapImp.h: Internal allocator machinery for U++ small, large and huge blocks: block splitting/coalescing, size-class pages, free lists, per-heap caches, remote frees, system allocation, memory profiling and heap-integrity diagnostics.
+Core/String.h: Defines UTF-8 `String` and wide `WString` with small-string optimization, shared storage and mutable buffers; offers append, search, replace, trim, comparison, conversion, hashing and character-filter utilities.
+Core/AString.hpp: Implements shared string operations for narrow and wide strings: insertion, concatenation, comparison, slicing, search, replacement and prefix/suffix checks, plus optimized small-string setup and buffer append helpers.
+Core/CharFilter.h: Defines reusable character filters for ASCII/Unicode, numbers, whitespace, letters, case conversion and line endings; `Filter` and `FilterWhile` apply them to narrow or wide strings, discarding or stopping at rejected characters.
+Core/SplitMerge.h: Declares narrow- and wide-string splitting by character, substring or filter, with count limits and empty-field control; adds `Join`, variadic `SplitTo` and delimiter-based `Merge` helpers.
+Core/CharSet.h: Provides charset registration and conversion, UTF-8/16/32 encoding and validation, Unicode case, letter and width queries, normalization, ASCII transforms, and BOM-aware file and stream I/O.
+Core/Utf.hpp: Provides low-level UTF-8 encoding, decoding and validation helpers, with bounded or unbounded reads and invalid-byte escape handling, plus UTF-16 encoding and surrogate-pair decoding.
+Core/Regex.h: Wraps PCRE2 for UTF-aware narrow and wide regex compilation and matching, with configurable options, error text and match results exposing capture counts, offsets, lengths and extracted substrings.
+Core/Path.h: Provides path parsing, normalization and wildcard matching; cross-platform file and directory operations, enumeration and metadata; temporary paths, symlinks, filesystem abstraction and Windows network-node discovery.
+Core/App.h: Exposes application environment, executable/home/config/temp paths, command-line and exit-code handling, startup macros, data-file access, browser launching, user/system folders, identity, admin checks and crash hooks.
+Core/Huge.h: Stores large byte sequences in 1 MiB chunks, supporting chunk appends, final-size specification, total-size queries, ranged or full reads, and retrieval as a `String`.
+Core/Stream.h: Defines buffered, seekable streams with error handling, endian-aware I/O and serialization; includes string, memory, file, sizing, comparison, output and tee streams, plus file, console and copy helpers.
+Core/FilterStream.h: Adapts filter objects as buffered input or output streams, wiring data and end callbacks, handling EOF and configurable input buffering, and tracking output byte counts and positions.
+Core/FileMapping.h: Maps whole files or selected ranges into memory for direct byte access, with cross-platform open/create, size/time queries, unmapping and cleanup, plus iterator-style access and mapping offsets.
+Core/Profile.h: Provides optional RAII-based routine timing with call, total, minimum and maximum durations and nesting statistics, plus hit counters and macros to instrument, activate or disable profiling.
+Core/Diag.h: Defines exception and configurable logging APIs, debug/release logging and assertion macros, hex/container dumps, log checks, crash-dump hooks and type demangling; debug-only instrumentation compiles away in release builds.
+Core/Util.h: A broad utility API for timing, INI settings, encoding and charset conversion, random/math helpers, text and memory operations, multipart streams, serialization and global config, replacements, spelling and signatures.
+Core/LocalProcess.h: Defines a process interface and cross-platform local subprocess control, supporting command/argument startup, stdin/stdout/stderr, environment and working directory, termination, exit status, detachment, charset conversion and `Sys` helpers.
+Core/BinUndoRedo.h: Provides binary diff/undiff utilities and an undo/redo manager that stores snapshots with optional metadata, supports history limits, dropping entries, count/status queries and state restoration.
+Core/Topt.h: Core templates for comparison and arithmetic operators, object construction and relocation, deep-copy semantics, STL-compatible iterators, hashing and map equality/ordering; also supplies generic fill and copy helpers.
+Core/Range.h: Provides non-owning range adapters for subranges, repeated values, reverse traversal and indexed views; builds filtered or sorted views and supports iteration, indexing and range comparisons.
+Core/Algo.h: Provides generic range algorithms for reversal, accumulation, sums, counts, extrema, equality and comparison; linear and binary search, index collection, LRU updates, sequence generation and random shuffling.
+Core/CoAlgo.h: Provides `CoWork`-based range partitioning and parallel variants of accumulation, sum, count, extrema, search, equality and find-all, choosing chunked parallel execution when ranges meet size thresholds.
+Core/Sorted.h: Implements in-place algorithms for sorted containers: merge-append, union, removal and intersection, with customizable ordering predicates and default comparisons.
+Core/CoSort.h: Provides parallel quicksort and stable sorting, index-based sorting of one to several ranges, sort-order permutations, and key/value sorting for maps and indices, with customizable comparators.
+Core/Obsolete.h: When deprecated features are enabled, supplies legacy comparators and helpers for appending, field-based lookup, equality, sums and binary search, including iterator and subrange overloads.
+Core/Sort.h: Implements quicksort and stable sorting for ranges, including synchronized index sorting of up to four ranges, sort-order index generation, and key/value sorting for maps and indices, with custom comparators.
+Core/Vcont.h: Defines foundational containers: movable raw `Buffer`, owning `One<T>`, resizable contiguous `Vector<T>` and pointer-owning `Array<T>`, with insertion/removal, iteration, deep-copy and serialization support.
+Core/Vcont.hpp: Implements container internals: optimized serialization, allocation and growth, insertion/removal, relocation and deep copying for vectors, arrays and bidirectional containers, plus bit-range access and updates.
+Core/BiCont.h: Defines double-ended containers: `BiVector` uses a resizable circular buffer for efficient head/tail operations; `BiArray` owns heap-allocated elements and supports creation, detachment, iteration, serialization and comparisons.
+Core/Other.h: Provides singleton and type-registration helpers, move-only type-erased `Any`, packed bit storage, indexed `PackedData`, intrusive list links and a size/count-managed, maker-based LRU cache.
+Core/Other.hpp: Implements packed-data retrieval with compact or extended length fields, and the LRU cache’s circular recency list, lookup/build hooks, hit/miss accounting, size adjustment, predicate removal, eviction and shrinking.
+Core/Index.h: Defines an insertion-ordered, hash-backed index with add/find/put operations, duplicate lookup, unlink-and-sweep support, key access and bulk removal; includes capacity management, serialization and shared hash-table internals.
+Core/Index.hpp: Implements hash-bucket linking, lookup and growth for the index, including duplicate traversal, reusable unlinked slots, sweeping and removal; also handles serialization, XML/JSON conversion and debug dumps.
+Core/Map.h: Defines hash-indexed key/value maps with lookup, insertion, defaulting and unlink/sweep operations; `VectorMap` stores values contiguously, while `ArrayMap` owns heap objects, with iteration and serialization support.
+Core/Map.hpp: Implements map insertion and lookup variants, keeping keys and values aligned; adds stream/XML/JSON serialization with consistency checks, formatting, duplicate-key removal and cleanup of unlinked entries.
+Core/FixedMap.h: Provides build-then-finish maps: append key/value pairs, sort by a comparator with `Finish()`, then use binary-search lookup; offers vector-backed and owning-array-backed variants with iteration and serialization.
+Core/InVector.h: Defines block-segmented `InVector`/`InArray` with random access, insertion, removal and binary-search helpers; builds sorted indexes and maps whose keys stay ordered while values follow block splits and joins.
+Core/InVector.hpp: Implements segmented-vector indexing, cache-assisted block lookup, split/join and reindexing during edits, plus binary search and iterators; also supplies owning `InArray` lifecycle, insertion, removal and serialization support.
+Core/InMap.hpp: Implements sorted-index duplicate lookup and insertion, synchronizes sorted-map values as blocks split or merge, handles map copy/move/swap and `FindAdd`, and provides stream, XML and JSON serialization.
+Core/Tuple.h: Provides one- to four-element tuples with indexed and type-based access, comparisons, hashing, serialization and `ValueArray` conversion; supports structured bindings, `MakeTuple`, reference `Tie` helpers and tuple lookup.
+Core/Function.h: Defines copyable, movable type-erased callables with reference-counted targets, empty/null handling, callback chaining and proxies; aliases `Event` and `Gate` and provides member-function binding.
+Core/Callback.h: Provides backward-compatible `CallbackN` and `GateN` wrappers over `Function`, with chaining, proxies, arity-specific aliases and member/standard callback-binding macros; includes a callback-backed result target.
+Core/TimeDate.h: Defines nullable date and time types with validation, arithmetic, calendar and week calculations, localized names, parsing/formatting and serialization; provides system/UTC clocks, timezone handling, leap seconds and file-time conversion.
+Core/Value.h: Defines a dynamically typed `Value` for primitives, strings, dates, arrays, maps and registered custom types, with conversions, comparison, hashing, reference-counted storage, serialization and error values.
+Core/Value.hpp: Implements `Value` storage and conversion: inline small values or shared polymorphic payloads, raw/rich type wrappers and registration, cross-type numeric/string/date comparisons, hashing and checked extraction.
+Core/ValueUtil.h: Adds null-coalescing and parsing helpers, language-aware value ordering, string-backed identifiers and typed references to mutable data; defines copy-on-write `ValueArray` and `ValueMap` with lookup, editing and serialization.
+Core/ValueUtil.hpp: Implements copy-on-write `ValueMap` insertion, language-aware ascending and descending comparisons for `Value`, and deprecated raw/rich reference managers for exposing native values through `Ref`.
+Core/Complex.h: Wraps `std::complex<double>` with U++ null handling, `Value`/`Ref` conversion, serialization, hashing and string formatting; adds numeric comparisons, magnitude and NaN/infinity/finite checks.
+Core/Format.h: Formats integers in multiple bases, floating-point values in fixed, exponential or general notation, and dates/times; supports locale-aware value formatting, registered custom formatters, `Sprintf` and `DeFormat`.
+Core/Convert.h: Provides numeric, date/time and string scanning plus configurable `Value` converters with bounds, nullability and filters; includes mapping, joining, formatting, no/error conversion and lambda-based adapters.
+Core/Convert.hpp: Implements templated narrow/wide integer parsing that skips whitespace, handles signs and radix digits, detects overflow and returns the parse endpoint; adds compact signed and unsigned decimal formatting.
+Core/Color.h: Defines RGBA and nullable `Color` values, including dynamic and dark-theme-aware colors; provides palettes, RGB/HSV/CMYK conversion, alpha blending, luminance, contrast, grayscale and HTML color parsing.
+Core/Gtypes.h: Defines templated 2D sizes, points and rectangles across integer and floating-point types, with arithmetic, nullability, geometry, containment/intersection, serialization, scaling, fitting and interpolation helpers.
+Core/i18n.h: Provides translation-module registration and cached string lookup, `t_`/`tt_` helpers, language selection and enumeration, and loading or exporting translation files.
+Core/t.h: Defines locale-specific translation-entry macros and includes a translation file to build and register a language module at initialization; versioned symbols prevent collisions across repeated inclusions.
+Core/Lang.h: Defines language IDs and charsets, language selection and translation lookup, locale metadata and formatting, language-aware text comparison, localized names, and APIs to register, update and export translation modules.
+Core/Parser.h: Provides a configurable C-style parser for whitespace/comments, identifiers, numbers and quoted strings, with source-position tracking and errors; includes utilities to escape strings as C or JSON literals.
+Core/XML.h: Provides XML escaping and document/tag generation, a streaming parser for tags, attributes, text and declarations, an editable `XmlNode` tree, filtered parsing from strings/streams/files, and XML output.
+Core/Xmlize.h: Defines `XmlIO` and generic XML serialization for values, attributes, containers, maps and indexes; provides string/file store-load helpers, language attributes and bridges to binary serialization or JSON.
+Core/Xmlize.hpp: Implements `XmlIO` field, list and array helpers with optional defaults, plus generic container, map, sorted-map and index serialization that reconstructs collections on load and skips unlinked entries.
+Core/JSON.h: Provides JSON parsing, escaping and object/array builders; `JsonIO` serializes values, containers, maps and indexes to/from JSON, with typed helpers, file I/O, serialization bridges and JSON Pointer dereferencing.
+Core/Uuid.h: Defines a nullable 128-bit UUID with hashing, equality, `Value` conversion and stream/XML/JSON serialization; supports generation, v4 creation, formatting and scanning with or without dashes.
+Core/Ptr.h: Implements non-owning `Ptr<T>` observers for `Pte<T>` objects, tracking references so pointers are invalidated when targets are destroyed; supports pointer access, assignment and formatting.
+Core/z.h: Provides CRC-32 utilities and configurable zlib/gzip compression and decompression, including filter streams, stream/string/file helpers, progress callbacks, gzip metadata and fast compression routines.
+Core/Topic.h: Defines documentation topics and package/group/topic links, with link formatting and parsing, topic lookup by path or language, and access to the topic database.
+Core/topic_group.h: Defines macros for embedding compressed topic text with identifiers and titles, then registers each included topic at initialization; versioned symbols support multiple topic files without collisions.
+Core/CoWork.h: Defines a thread-pool work scheduler with task submission, cancellation, completion and worker sizing; adds parallel loops, per-worker resources and `AsyncWork`/`Async` helpers for retrieving background results.
+Core/ValueCache.h: Exposes a synchronized LRU cache for `Value` objects, with maker-based construction, size and count limits, removal and resizing helpers, typed cache keys, and a per-thread cache option.
+Core/Hash.h: Provides streaming and one-shot MD5, SHA-1, SHA-256, xxHash and xxHash64 hashing for byte data or strings, with reset, finalization and string-encoded digest helpers.
+Core/Inet.h: Provides internet utilities for URL and MIME handling, async DNS, TCP/SSL sockets and event waits, HTTP headers/cookies and configurable requests, plus WebSocket clients and servers.
+Core/dli.h: Provides macros to generate typed dynamic-library wrappers from a shared symbol list, with lazy loading, symbol resolution, configurable library names, required-load enforcement and explicit unloading.
+Core/dli_header.h: Macro-based dynamic-library wrapper generation: declares typed function and data pointers from a symbol list, then implements lazy loading, configurable library paths, required-load enforcement and unloading.
+Core/dli_source.h: Implements the generated library wrapper: creates a singleton accessor, resolves declared symbols on first load, supports custom library paths, exits if a required load fails, and unloads the library.
+Core/Win32Util.h: Provides Windows-specific helpers for OS-version checks, application/module handles, wide-string conversion, registry access, DLL symbol lookup and process creation; also exposes system directories and legacy synchronization objects.

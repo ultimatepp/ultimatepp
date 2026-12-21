@@ -225,7 +225,7 @@ String Ide::GetAISummaries()
 	String summaries = "*HEADER SUMMARIES*\n";
 	const Workspace& wspc = GetIdeWorkspace();
 	for(int i = 0; i < wspc.GetCount(); i++)
-		summaries << LoadFile(SourcePath(wspc[i], "summary.ai"));
+		summaries << LoadFile(SourcePath(wspc[i], "ai/summary.ai.txt"));
 	return summaries;
 }
 
@@ -378,8 +378,7 @@ String Ide::general_instructions = R"(
 	For U++ topic documentation, `.tpp` is the editable source. `.tppi` is a compressed include variant automatically generated from `.tpp`; do not create or edit `.tppi` directly. Add or modify documentation in `.tpp` and let the normal build regenerate `.tppi`.
     Never use diff format. Use tabs for indentation
 
-
-	8. Always end every reply with a concise 🏷 summary line. 🏷 must be the first character on the line. Summary should have less than 30 characters.
+	8. Always end every reply with a concise 🏷 summary line of the whole conversation, not just the last reply. 🏷 must be the first character on the line. Summary should have less than 60 characters.
 
 	9. Before suggesting C++ code, check the enclosing scope for name hiding and verify the exact framework API. Prefer concise, idiomatic C++/U++ expressions over unnecessary scaffolding.
 
@@ -740,7 +739,13 @@ String Ide::AIResult()
 				qtf << "[@m \1" << m.key << "]:\1 [@r " << error << "]";
 			else {
 				String hn = AsString(Uuid::Create());
-				Upp::SaveFile(CacheFile(hn), Join(file, "\n"));
+				Upp::SaveFile(CacheFile(hn), Join(file,
+				#ifdef PLATFORM_WIN32
+					"\r\n"
+				#else
+					"\n"
+				#endif
+				));
 				String lnk = m.key + ":" + hn;
 				qtf << "✧ [^$" << lnk << "^ \1" << m.key << "\1]&";
 				MergeWith(apply_all_bundle, "|", lnk);
