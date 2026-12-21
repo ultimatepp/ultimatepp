@@ -1051,6 +1051,7 @@ void Ide::MainMenu(Bar& menu)
 	menu.Sub("AI", [this](Bar& bar) {
 		bar.Add(!designer, AK_AI, IdeImg::AI(), [this] { AIChat(); });
 		bar.Add("Create AI summaries", [this] { AISummary(); });
+		bar.Add("Summarize resource directory...", [this] { AIResourceSummary(); });
 		bar.Add(GetAIPreferencesPath().GetCount(), "AI Programming preferences...", [this] { AIPreferences(); });
 		String pkg = GetActivePackage();
 		if(pkg.GetCount()) {
@@ -1063,6 +1064,16 @@ void Ide::MainMenu(Bar& menu)
 				auto AddMenuFile = [&](const char *text, const char *file) {
 					menu.Add(text, [&] { EditFile(CacheFile(file)); });
 				};
+				auto AddGeneratedFile = [&](const char *text, const char *file, String content) {
+					menu.Add(text, [this, file, content] {
+						String path = CacheFile(file);
+						Upp::SaveFile(path, content);
+						EditFile(path);
+					});
+				};
+				AddGeneratedFile("Chat instructions", "last_ai_instructions", GetAIInstructions());
+				AddGeneratedFile("Source file map", "last_ai_file_map", GetAIFileMap());
+				AddGeneratedFile("Header summaries", "last_ai_summaries", GetAISummaries());
 				AddMenuFile("Last request", "last_ai_request");
 				AddMenuFile("Last result (Markdown)", "last_ai_result.md");
 				AddMenuFile("Last result (QTF before links)", "last_ai_result_qtf0");

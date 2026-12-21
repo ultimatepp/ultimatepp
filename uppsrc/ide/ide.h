@@ -1387,6 +1387,8 @@ public:
 	String   GetAIInstructions() const;
 	void     AIPreferences();
 	void     AISummary();
+	void     AIResourceSummary();
+	void     AIResourceSummary(const String& directory);
 	void     SerializeAIChat(Stream& s);
 	void     SerializeAI(Stream& s);
 	void     AINew();
