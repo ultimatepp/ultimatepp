@@ -648,9 +648,12 @@ bool WICRaster::Data::DecodeFrame(int page)
 		page_index = page;
 
 		// DPI of this page: WIC exposes the container's resolution (PNG pHYs,
-		// JPEG density, TIFF X/YResolution, BMP ppm) as DPI. Match plugin/tif:
-		// none recorded -> dots = pixel size. WIC's bare 96/96 default is
-		// treated as "none" so ordinary images keep dots == size.
+		// JPEG density, TIFF X/YResolution, BMP ppm) as DPI. Task 45 contract
+		// (user decision, the trad convention): a file without resolution
+		// info reports dots 0x0 - NO pixel-size fallback. WIC's bare 96/96
+		// default is treated as "none"; note a file explicitly storing 96
+		// DPI is indistinguishable from the default (documented limitation,
+		// same ambiguity existed under the old dots==size convention).
 		{
 			double dpi_x = 0, dpi_y = 0;
 			if(SUCCEEDED(frame->GetResolution(&dpi_x, &dpi_y))
@@ -658,7 +661,7 @@ bool WICRaster::Data::DecodeFrame(int page)
 			   && !(dpi_x == 96 && dpi_y == 96))
 				dots = Size(fround(cw * 600.0 / dpi_x), fround(ch * 600.0 / dpi_y));
 			else
-				dots = Size(cw, ch);
+				dots = Size(0, 0);
 		}
 
 		GUID fpf = GUID_WICPixelFormatDontCare;
@@ -1760,8 +1763,8 @@ Raster::Info WICRaster::GetInfo()
 			info.bpp = bpp ? bpp : 32;
 			info.colors = 0;
 		}
-		// dots == size when the container recorded no resolution (tif
-		// convention); otherwise computed in DecodeFrame from WIC DPI.
+		// No resolution recorded -> dots 0x0 (task 45: trad convention,
+		// user decision); otherwise computed in DecodeFrame from WIC DPI.
 		info.dots = data->dots;
 		// Orientation: TIFF tag 274 (via our IFD parser, default 1) or JPEG EXIF
 		// 274 (via the WIC query reader) - both share the same 1..8 semantics,

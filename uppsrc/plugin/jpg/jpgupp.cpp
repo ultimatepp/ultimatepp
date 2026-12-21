@@ -554,7 +554,7 @@ String JPGRaster::Data::GetThumbnail()
 		}
 		p += 12;
 	}
-	return offset && len && begin + offset + len < end ? String(begin + offset, len) : String();
+	return offset && len && begin + offset + len <= end ? String(begin + offset, len) : String();   // task 48: <= - the thumbnail MAY end exactly at the APP1 payload end; strict < returned empty for every last-item thumbnail
 }
 
 bool JPGRaster::Data::Init()
