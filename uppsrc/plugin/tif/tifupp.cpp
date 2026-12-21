@@ -673,6 +673,7 @@ struct TIFRaster::Data : public TIFFRGBAImage {
 	Raster::Line     GetLine(int i, Raster *owner);
 	bool             SeekPage(int page);
 	bool             FetchPage();
+	void             EnumerateTiffTags();
 
 	static void      Warning(const char* module, const char* fmt, va_list ap);
 	static void      Error(const char* module, const char* fmt, va_list ap);
@@ -1181,6 +1182,101 @@ bool TIFRaster::Data::Create()
 	return SeekPage(0);
 }
 
+// Task 47d helpers: raw tiff:<n> value emitters. "Store what the file
+// stores": no reduction, no derivation. libtiff has already parsed the
+// fields into host order, so reads use LE-host peeking; SHORT arrays
+// arrive packed 2-byte, LONG arrays packed 4-byte (proven by the geo
+// block's Peek-based readers). Count==1 -> scalar Value, multi-count
+// -> ValueArray. BYTE-ORDER AUDIT: doubles pass through libtiff's
+// TIFF_DOUBLE converters (host order) for BOTH file endians, so the
+// LE-dword assembly below is endian-proof on the LE hosts this
+// backend ships on; the MM fixture run pins the claim empirically.
+static Value TiShortValue(const byte *buf, uint32 nelem)
+{
+	if(nelem == 1)
+		return Value((int)Peek16le(buf));
+	ValueArray va;
+	for(uint32 i = 0; i < nelem; i++)
+		va.Add((int)Peek16le(buf + 2 * i));
+	return va;
+}
+
+static Value TiIntValue(const byte *buf, uint32 nelem)
+{
+	if(nelem == 1)
+		return Value((int)Peek32le(buf));
+	ValueArray va;
+	for(uint32 i = 0; i < nelem; i++)
+		va.Add((int)Peek32le(buf + 4 * i));
+	return va;
+}
+
+static Value TiDblValue(const byte *buf, uint32 nelem)
+{
+	if(nelem == 1) {
+		union { dword u[2]; double d; } conv;
+		conv.u[0] = Peek32le(buf);
+		conv.u[1] = Peek32le(buf + 4);
+		return Value(conv.d);
+	}
+	ValueArray va;
+	for(uint32 i = 0; i < nelem; i++) {
+		union { dword u[2]; double d; } conv;
+		conv.u[0] = Peek32le(buf + 8 * i);
+		conv.u[1] = Peek32le(buf + 8 * i + 4);
+		va.Add(conv.d);
+	}
+	return va;
+}
+
+void TIFRaster::Data::EnumerateTiffTags()
+{
+	// tiff:<n> vocabulary (task 47d): decimal tag numbers, emitted after
+	// the legacy keys on every SeekPage. libtiff's public API has no raw
+	// IFD walk, so tags are enumerated via typed TIFFGetField calls
+	// (strict - absent tags stay absent) and each receiver matches the
+	// tag's type and count; no blind passthrough (count>1 receivers
+	// would overflow scalar locals). Known shape limits: libtiff
+	// RESOLVES RATIONALs (282/283 arrive as floats - raw pairs are not
+	// retrievable via the public API, so 282/283 stay unexposed here,
+	// documented in the bench row); strip/tile arrays (273/279/324...)
+	// are not fetched in this pass. Legacy friendly keys (incl.
+	// BITSPERSAMPLE/PHOTOMETRIC/SAMPLESPERPIXEL twins of 258/262/277 and
+	// the derived epsg/GK*/geo_matrix/nodata) remain frozen untouched.
+	uint16  u16;
+	uint32  u32;
+	double *dbl;
+	uint32  dcnt;
+	char   *astr;
+
+	if(TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &u32))
+		attr.GetAdd("tiff:256") = TiIntValue((byte *)&u32, 1);
+	if(TIFFGetField(tiff, TIFFTAG_IMAGELENGTH, &u32))
+		attr.GetAdd("tiff:257") = TiIntValue((byte *)&u32, 1);
+	if(TIFFGetField(tiff, TIFFTAG_BITSPERSAMPLE, &u16))
+		attr.GetAdd("tiff:258") = TiShortValue((byte *)&u16, 1);
+	if(TIFFGetField(tiff, TIFFTAG_COMPRESSION, &u16))
+		attr.GetAdd("tiff:259") = TiShortValue((byte *)&u16, 1);
+	if(TIFFGetField(tiff, TIFFTAG_PHOTOMETRIC, &u16))
+		attr.GetAdd("tiff:262") = TiShortValue((byte *)&u16, 1);
+	if(TIFFGetField(tiff, TIFFTAG_ORIENTATION, &u16))
+		attr.GetAdd("tiff:274") = TiShortValue((byte *)&u16, 1);
+	if(TIFFGetField(tiff, TIFFTAG_SAMPLESPERPIXEL, &u16))
+		attr.GetAdd("tiff:277") = TiShortValue((byte *)&u16, 1);
+	if(TIFFGetField(tiff, TIFFTAG_ROWSPERSTRIP, &u32))
+		attr.GetAdd("tiff:278") = TiIntValue((byte *)&u32, 1);
+	if(TIFFGetField(tiff, TIFFTAG_PLANARCONFIG, &u16))
+		attr.GetAdd("tiff:284") = TiShortValue((byte *)&u16, 1);
+	if(TIFFGetField(tiff, TIFFTAG_RESOLUTIONUNIT, &u16))
+		attr.GetAdd("tiff:296") = TiShortValue((byte *)&u16, 1);
+	if(TIFFGetField(tiff, TIFFTAG_SAMPLEFORMAT, &u16))
+		attr.GetAdd("tiff:339") = TiShortValue((byte *)&u16, 1);
+	if(TIFFGetField(tiff, TIFFTAG_GEOPIXELSCALE, &dcnt, &dbl) && dcnt)
+		attr.GetAdd("tiff:33550") = TiDblValue((byte *)dbl, dcnt);
+	if(TIFFGetField(tiff, TIFFTAG_GDAL_NODATA, &astr) && astr)
+		attr.GetAdd("tiff:42113") = Value(String(astr));
+}
+
 bool TIFRaster::Data::SeekPage(int pgx)
 {
 	if(page_open) {
@@ -1217,6 +1313,7 @@ bool TIFRaster::Data::SeekPage(int pgx)
 	attr.GetAdd("SAMPLESPERPIXEL") = page.samples_per_pixel;
 	attr.GetAdd("PHOTOMETRIC") = page.photometric;
 	attr.GetAdd("tiff_orientation") = Value((int)page.orientation);
+	EnumerateTiffTags();
 
 	alpha = page.alpha;
 	if(alpha) {
@@ -1376,7 +1473,13 @@ void TIFRaster::SeekPage(int n)
 
 Value TIFRaster::GetMetaData(String id)
 {
-	return data->attr.Get(id, Value());
+	// Case rule (task 47d): registry stores ORIGINAL case; queries compare
+	// case-insensitively; the first lowercase-equal entry wins.
+	String lid = ToLower(id);
+	for(int i = 0; i < data->attr.GetCount(); i++)
+		if(ToLower(data->attr.GetKey(i)) == lid)
+			return data->attr[i];
+	return Value();
 }
 
 void TIFRaster::EnumMetaData(Vector<String>& id_list)

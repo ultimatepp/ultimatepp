@@ -115,7 +115,25 @@ public:
 				int voff = total <= 4 ? e + 8 : (int)W32(e + 8);
 				if(voff < 0 || voff + total > len)
 					continue;
-				if(t.type == 2) { // ASCII: single string
+				if(t.type == 5) {   // RATIONAL: preserve RAW {num,den} pairs
+					// (task 47e vocabulary contract) instead of reducing
+					// to a double. Flat layout: count==1 -> {n, d};
+					// multi-count -> {n1, d1, n2, d2, ...}. Zero
+					// denominators stay zero (raw semantics - reduction
+					// is the consumer's business). RIPPLE AUDIT 47e: no
+					// geo/page-key consumer reads type 5 (GKD=3, ASCII=2,
+					// all geo geometry=12) - this branch is new-surface
+					// only. NOTE: multi-count pairs land here too, so
+					// ReadScalar case 5 is no longer reachable from the
+					// parser (kept for the count==1 dead path safety).
+					ValueArray va;
+					for(dword i2 = 0; i2 < t.count; i2++) {
+						va.Add((int)W32(voff + int(i2) * 8));
+						va.Add((int)W32(voff + int(i2) * 8 + 4));
+					}
+					t.value = Value(va);
+				}
+				else if(t.type == 2) { // ASCII: single string
 					String s((const char *)p + voff, (int)t.count);
 					int z = s.Find('\0');
 					if(z >= 0)

@@ -442,6 +442,7 @@ public:
 	bool WicPageKeyLookup(const String& id, Value& out) const;
 	bool WicRawTagLookup(const String& id, Value& out) const;
 	bool WicJpegFriendlyLookup(const String& id, Value& out) const;
+	bool WicExifVocabLookup(const String& id, Value& out);
 
 	VectorMap<String, Value> md;      // cached per-page metadata
 	bool                     md_loaded;
@@ -455,9 +456,7 @@ public:
 	Size                     dots;     // DPI-derived dot size of the active page (0,0 = none)
 	GUID                     fpf;      // native WIC pixel format of the active page (GetInfo bpp)
 
-	Value QueryMeta(const String& fullpath);   // direct WIC query, used for
-	                                           // tags the enumerator can't list
-	bool LoadFrameMeta(int page);     // fills 'md' from the frame query reader
+	bool LoadFrameMeta(int page);     // fills 'md' with contract ids (task 47f)
 	
 	~Data()
 	{
@@ -869,6 +868,45 @@ static IWICMetadataQueryReader *sQueryReader(IWICBitmapDecoder *dec,
 	return NULL;
 }
 
+// Task 47f: contract value shaping for EXIF/GPS vocabulary entries.
+// Packed rationals (VT_UI8: num low32 | den high32 - the empirically
+// verified 300/1 = 0x000000010000012C layout) expand to the RAW flat
+// {num, den, ...} contract; ints map to int; strings to String; other
+// vector forms route through sPropToValue.
+static Value sVocabValue(const PROPVARIANT& v)
+{
+	switch(v.vt) {
+	case VT_I1:  return Value((int)v.cVal);
+	case VT_UI1: return Value((int)v.bVal);
+	case VT_I2:  return Value((int)v.iVal);
+	case VT_UI2: return Value((int)v.uiVal);
+	case VT_I4:  return Value((int)v.lVal);
+	case VT_UI4: return Value((int)v.ulVal);
+	case VT_UI8: {
+		// Packed rational -> raw {num, den}.
+		int64 p = (int64)v.uhVal.QuadPart;
+		ValueArray va;
+		va.Add((int)(p & 0xFFFFFFFFLL));
+		va.Add((int)(p >> 32));
+		return Value(va);
+	}
+	case VT_VECTOR | VT_UI8: {
+		// Packed rational ARRAY -> flat {n1, d1, n2, d2, ...}.
+		ULONG n = v.cauh.cElems;
+		ValueArray va;
+		for(ULONG i = 0; i < n; i++) {
+			int64 p = (int64)v.cauh.pElems[i].QuadPart;
+			va.Add((int)(p & 0xFFFFFFFFLL));
+			va.Add((int)(p >> 32));
+		}
+		return Value(va);
+	}
+	case VT_LPSTR:  return Value(String(v.pszVal));
+	case VT_LPWSTR: return Value(WString(v.pwszVal).ToString());
+	default:        return sPropToValue(v);
+	}
+}
+
 bool WICRaster::Data::LoadFrameMeta(int page)
 {
 	md.Clear();
@@ -881,94 +919,85 @@ bool WICRaster::Data::LoadFrameMeta(int page)
 	frame->Release();
 	if(!q)
 		return false;
-	IEnumString *paths = NULL;
-	if(SUCCEEDED(q->GetEnumerator(&paths))) {
-		LPOLESTR p = NULL;
-		while(paths->Next(1, &p, NULL) == S_OK) {
-			String path = WString(p).ToString();
-			CoTaskMemFree(p);
-			String full = path;
-			if(!full.StartsWith("/"))
-				full = "/" + full;
-			PROPVARIANT v;
-			PropVariantInit(&v);
-			wchar_t wfull[256];
-			sWICWidePath(full, wfull, 256);   // plain wide buffer (see sWICWidePath)
-			if(SUCCEEDED(q->GetMetadataByName((LPCWSTR)wfull, &v))) {
-				Value val = sPropToValue(v);
-				PropVariantClear(&v);
-				if(!val.IsNull()) {   // block markers (/ifd, /app1, ...) map to
-					String key = path;   // null - keep only leaf values
-					if(key.StartsWith("ifd/"))
-						key = key.Mid(4);
-					md.GetAdd(key) = val;
-				}
-			}
-			else
-				PropVariantClear(&v);
+	// Task 47f (full retirement): 'md' holds ONLY contract ids - the
+	// native-path forms WIC's enumerator yields are never registered.
+	// Run-2 trace verdict: BOTH block spellings -> E_NOTIMPL (0x80004005):
+	// the JPEG decoder's query reader does not hand out nested block
+	// readers at any depth. Full LEAF PATH queries DO resolve (the 47e
+	// lookups prove it), so 'md' is synthesized by PROBING the standard
+	// EXIF/GPS tag universe against the leaf paths: every tag that
+	// answers becomes a contract id with a contract-shaped value
+	// (sVocabValue). Enumeration is a subset of lookup by construction.
+	static const word kExifProbe[] = {
+		0x829A, 0x829D, 0x8822, 0x8824, 0x8827, 0x8830, 0x8832,
+		0x9000, 0x9003, 0x9004, 0x9101, 0x9102,
+		0x9201, 0x9202, 0x9203, 0x9204, 0x9205, 0x9206, 0x9207,
+		0x9208, 0x9209, 0x920A,
+		0x927C, 0x9286, 0x9290, 0x9291, 0x9292,
+		0xA000, 0xA001, 0xA002, 0xA003, 0xA004, 0xA005,
+		0xA20B, 0xA20E, 0xA20F, 0xA210, 0xA215, 0xA217,
+		0xA300, 0xA301, 0xA302, 0xA401, 0xA402, 0xA403, 0xA404,
+		0xA405, 0xA406, 0xA407, 0xA408, 0xA409, 0xA40A, 0xA40C,
+		0xA420, 0xA430, 0xA431, 0xA432, 0xA433, 0xA434, 0xA435,
+	};
+	auto Probe = [&](const wchar_t *base, dword tag) -> Value {
+		// Leaf path composed into a plain wide buffer (literal-path
+		// rule; the same manual accumulation pattern as WicExifVocabLookup).
+		// NOTE: the {ushort=N} grammar always takes the tag in DECIMAL
+		// (47e proof: 0x9003 resolves as {ushort=36867}) - the hex flag
+		// below concerns only the exif:<hex> KEY spelling, never the path.
+		wchar_t path[72];
+		lstrcpynW(path, base, 72);
+		wchar_t digits[8];
+		int nd = 0;
+		dword t = tag;
+		do { digits[nd++] = wchar_t(L'0' + (t % 10)); t /= 10; }
+		while(t);
+		for(int i = nd - 1; i >= 0; i--) {
+			int cl = (int)wcslen(path);
+			if(cl + 2 >= 72)
+				return Value();
+			path[cl] = digits[i];
+			path[cl + 1] = 0;
 		}
-		paths->Release();
+		int cl = (int)wcslen(path);
+		if(cl + 2 >= 72)
+			return Value();
+		path[cl] = L'}';
+		path[cl + 1] = 0;
+		PROPVARIANT v;
+		PropVariantInit(&v);
+		if(FAILED(q->GetMetadataByName((LPCWSTR)path, &v))) {
+			PropVariantClear(&v);
+			return Value();   // absent - the normal case, keep probing
+		}
+		Value val = sVocabValue(v);
+		PropVariantClear(&v);
+		return val;
+	};
+	for(int xi = 0; xi < (int)(sizeof(kExifProbe) / sizeof(kExifProbe[0]));
+	    xi++) {
+		word tag = kExifProbe[xi];
+		Value val = Probe(L"/app1/ifd/exif/{ushort=", tag);
+		if(!val.IsNull()) {
+			// Hex id without leading zeros (plugin/jpg 47c shape).
+			String key = "exif:";
+			static const char *hx = "0123456789abcdef";
+			int hi = 3;
+			while(hi > 0 && ((tag >> (hi * 4)) & 15) == 0)
+				hi--;
+			for(int ni = hi; ni >= 0; ni--)
+				key.Cat(hx[(tag >> (ni * 4)) & 15]);
+			md.GetAdd(key) = val;
+		}
+	}
+	for(word gtag = 0; gtag <= 30; gtag++) {
+		Value val = Probe(L"/app1/ifd/gps/{ushort=", gtag);
+		if(!val.IsNull())
+			md.GetAdd("gps:" + AsString((int)gtag)) = val;
 	}
 	q->Release();
 	return md.GetCount() > 0;
-}
-
-Value WICRaster::Data::QueryMeta(const String& fullpath)
-{
-	if(!dec || page_index < 0 || page_index >= page_count)
-		return Value();
-	IWICBitmapFrameDecode *frame = NULL;
-	if(FAILED(dec->GetFrame(page_index, &frame)))
-		return Value();
-	IWICMetadataQueryReader *q = sQueryReader(dec, frame, page_index);
-	frame->Release();
-	if(!q) {
-		WICTRACE("qm_noreader", E_FAIL);
-		return Value();
-	}
-	// Path variants: verbatim, no leading slash, and root-relative form
-	// (drop an "ifd/" segment) - covers every layout dialect we have seen.
-	Vector<String> cand;
-	cand.Add(fullpath);
-	if(fullpath.StartsWith("/"))
-		cand.Add(fullpath.Mid(1));
-	int fi = fullpath.Find("ifd/");
-	if(fi >= 0) {
-		String tail = fullpath.Mid(fi + 4);
-		cand.Add("/" + tail);
-		cand.Add(tail);
-	}
-	// Reader levels: try frame-level via sQueryReader (which itself already
-	// falls back to container), then force container-only as the last shot.
-	IWICMetadataQueryReader *qc = NULL;
-	if(dec)
-		dec->GetMetadataQueryReader(&qc);
-	for(int pass = 0; pass < 2; pass++) {
-		IWICMetadataQueryReader *r = pass == 0 ? q : qc;
-		if(!r)
-			continue;
-		for(const String& c : cand) {
-			PROPVARIANT v;
-			PropVariantInit(&v);
-			wchar_t wpath[256];
-			sWICWidePath(c, wpath, 256);
-			if(SUCCEEDED(r->GetMetadataByName((LPCWSTR)wpath, &v))) {
-				Value val = sPropToValue(v);
-				PropVariantClear(&v);
-				q->Release();
-				if(qc)
-					qc->Release();
-				WICINFO(String() << "qm_hit(" << c << "); ");
-				return val;
-			}
-			PropVariantClear(&v);
-		}
-	}
-	WICINFO(String() << "qm_miss(" << fullpath << "); ");
-	q->Release();
-	if(qc)
-		qc->Release();
-	return Value();
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1260,19 +1289,16 @@ bool WICRaster::Data::WicPageKeyLookup(const String& id, Value& out) const
 	return false;
 }
 
-// Raw tag access by number: GetMetaData("33550"), GetMetaData("tiff:33550")
-// or the legacy WIC-query form GetMetaData("{ushort=33550}").
+// Raw tag access by vocabulary id: GetMetaData("tiff:33550"). Task 47e:
+// bare-numeric and {ushort=} alias forms are retired (no-alias surface).
 bool WICRaster::Data::WicRawTagLookup(const String& id, Value& out) const
 {
 	if(!ifd_parsed)
 		return false;
 	int tagnum = -1;
-	if(IsDigit(*id))
-		tagnum = ScanInt(id);
-	else if(id.StartsWith("tiff:"))
-		tagnum = ScanInt(id.Mid(5));
-	else if(id.StartsWith("{ushort="))
-		tagnum = ScanInt(id.Mid(8));
+	if(!id.StartsWith("tiff:"))
+		return false;   // task 47e: bare-numeric + {ushort=} aliases retired
+	tagnum = ScanInt(id.Mid(5));
 	if(tagnum <= 0)
 		return false;
 	int pi = page_index < ifd.ifds.GetCount() ? page_index : 0;
@@ -1310,9 +1336,20 @@ bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
 	// lifetime or encoding defect in that path silently broke every
 	// composed query, while the hardcoded literal in WicPageKeyLookup
 	// worked for the very same tags.
-	auto Tag = [&](int tag, Value& val) -> bool {
-		static const wchar_t *bases[] = { L"/app1/ifd/{ushort=", L"/app1/ifd/exif/{ushort=" };
-		for(const wchar_t *base : bases) {
+	auto Tag = [&](int tag, Value& val, bool gps_only = false) -> bool {
+		// Task 47e: GPS keys probe ONLY the GPS sub-IFD block - tag 2 is
+		// GPSLatitude there but NewSubfileType in the base IFD, so the
+		// shared-bases probing could silently misroute GPS tags.
+		const wchar_t *bases[2];
+		int nb = 0;
+		if(gps_only)
+			bases[nb++] = L"/app1/ifd/gps/{ushort=";
+		else {
+			bases[nb++] = L"/app1/ifd/{ushort=";
+			bases[nb++] = L"/app1/ifd/exif/{ushort=";
+		}
+		for(int bi = 0; bi < nb; bi++) {
+			const wchar_t *base = bases[bi];
 			wchar_t path[64];
 			lstrcpynW(path, base, 64);
 			wchar_t num[16];
@@ -1330,6 +1367,24 @@ bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
 			PROPVARIANT v;
 			PropVariantInit(&v);
 			if(SUCCEEDED(q->GetMetadataByName(path, &v))) {
+				if((v.vt & ~VT_VECTOR) == VT_UI8 && (v.vt & VT_VECTOR)) {
+					// Packed rational VECTOR (num low32 | den high32):
+					// sPropToValue's vector switch has no VT_UI8 case and
+					// nulls these (run-291 proof: tags 6/16/17 singles OK
+					// via sPropToValue, tags 2/4 vectors empty). Expand to
+					// the {n1,d1,...} flat shape here - the callers' own
+					// shape logic (>=6 flattened / ==3 packed) handles it.
+					ULONG ne = v.cauh.cElems;
+					ValueArray va;
+					for(ULONG vi = 0; vi < ne; vi++) {
+						int64 p = (int64)v.cauh.pElems[vi].QuadPart;
+						va.Add((int)(p & 0xFFFFFFFFLL));
+						va.Add((int)(p >> 32));
+					}
+					val = Value(va);
+					PropVariantClear(&v);
+					return !val.IsNull();
+				}
 				val = sPropToValue(v);
 				PropVariantClear(&v);
 				return !val.IsNull();
@@ -1352,8 +1407,32 @@ bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
 			out = (double)num / (double)(den ? den : 1);
 			return true;
 		}
-		if(rv.Is<ValueArray>() && ValueArray(rv).GetCount() == 2) {
-			ValueArray a = WicAsValueArray(rv);
+		if(rv.Is<int>()) {
+			// Bare integer: a whole rational n = n/1. Run-291/292 lesson:
+			// WIC flattens UI4/UI2 rational vectors via sPropToValue into
+			// PLAIN ints ([37,1,46,1,22,1]) - the old type gate rejected
+			// them and killed every flat shape while the raw vocabulary
+			// (no RatVal involved) passed. Boundary conversion: the frozen
+			// legacy keys yield doubles (task 47 policy).
+			out = (double)rv.Get<int>();
+			return true;
+		}
+		// Unwrap singleton arrays iteratively - a deduced-type lambda
+		// cannot reference itself, so recursion is not available here.
+		// (rv is NOT int64 here: that case returned above.)
+		Value u = rv;
+		for(int guard = 0; guard < 8 && u.Is<ValueArray>()
+		                   && ValueArray(u).GetCount() == 1; guard++)
+			u = WicAsValueArray(u)[0];
+		if(u.Is<int64>()) {
+			int64 p = u.Get<int64>();
+			int64 num = p & 0xFFFFFFFFLL;
+			int64 den = p >> 32;
+			out = (double)num / (double)(den ? den : 1);
+			return true;
+		}
+		if(u.Is<ValueArray>() && ValueArray(u).GetCount() == 2) {
+			ValueArray a = WicAsValueArray(u);
 			if(!a[0].Is<double>() && !a[0].Is<int>())
 				return false;
 			double num = (double)a[0];
@@ -1361,8 +1440,8 @@ bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
 			out = num / (den ? den : 1);
 			return true;
 		}
-		if(rv.Is<double>()) {
-			out = rv.Get<double>();
+		if(u.Is<double>()) {
+			out = u.Get<double>();
 			return true;
 		}
 		return false;
@@ -1390,25 +1469,53 @@ bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
 	}
 	else if(id == "GPSLatitude" || id == "GPSLongitude") {
 		Value rv;
-		hit = Tag(id == "GPSLatitude" ? 2 : 4, rv);
+		hit = Tag(id == "GPSLatitude" ? 2 : 4, rv, true);
 		if(hit) {
 			// Three RATIONALs {num,den}: deg + min/60 + sec/3600
 			if(rv.Is<ValueArray>() && ValueArray(rv).GetCount() >= 6) {
 				ValueArray a = WicAsValueArray(rv);
 				double d0, d1, d2;
-				if(RatVal(a[0], d0) && RatVal(a[1], d1) && RatVal(a[2], d2)) {
-					out = d0 + d1 / 60 + d2 / 3600;
+				auto PN = [](const Value& e, double& o) -> bool {
+					if(e.Is<int>())         { o = (double)e.Get<int>(); return true; }
+					if(e.Is<int64>())       { o = (double)(int)(e.Get<int64>() & 0xFFFFFFFFLL); return true; }
+					if(e.Is<double>())      { o = e.Get<double>(); return true; }
+					return false;
+				};
+				// Six FLAT numbers {n0,d0,n1,d1,n2,d2}: run-293 proof
+				// la=37.0294444 = 37 + 1/60 + 46/3600 - the old code read
+				// a[0..2] as whole rationals, dropping the {n,d} pairing.
+				double n0, n1, n2;
+				if(PN(a[0], n0) && PN(a[1], d0) && PN(a[2], n1)
+				   && PN(a[3], d1) && PN(a[4], n2) && PN(a[5], d2)) {
+					out = n0 / (d0 ? d0 : 1)
+					    + n1 / (d1 ? d1 : 1) / 60
+					    + n2 / (d2 ? d2 : 1) / 3600;
 				}
 				else
 					hit = false;
 			}
-			else if(rv.Is<int64>()) {
-				// packed single rational: WIC arrays of packed rationals may
-				// surface as one entry per query; a single packed value here
-				// is latitude/longitude degrees only (minutes/seconds zero)
-				int64 p = rv.Get<int64>();
-				int64 den = p & 0xFFFFFFFFLL;
-				out = (double)(p >> 32) / (double)(den ? den : 1);
+			else if(rv.Is<ValueArray>() && ValueArray(rv).GetCount() == 3) {
+				// 3 packed rationals (num low32 | den high32) - one entry
+				// per component (WIC's multi-RATIONAL shape mirroring its
+				// proven single-RATIONAL packed delivery).
+				ValueArray a = WicAsValueArray(rv);
+				double d0, d1, d2;
+				if(RatVal(a[0], d0) && RatVal(a[1], d1) && RatVal(a[2], d2))
+					out = d0 + d1 / 60 + d2 / 3600;
+				else
+					hit = false;
+			}
+			else if(rv.Is<int64>() || rv.Is<int>() || rv.Is<double>()) {
+				// Single value: route through RatVal (packed int64 with
+				// num in the LOW 32 bits per the verified 0x00000001-
+				// 0000012C layout, whole-number rationals, doubles). The
+				// inline copy this replaces had the halves SWAPPED
+				// (den/num) - 47e shape-audit find, never exercised by a
+				// fixture until the GPS row started failing.
+				double d;
+				hit = RatVal(rv, d);
+				if(hit)
+					out = d;
 			}
 			else
 				hit = false;
@@ -1417,13 +1524,13 @@ bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
 	else if(id == "GPSAltitude") {
 		Value rv;
 		double d;
-		hit = Tag(6, rv) && RatVal(rv, d);
+		hit = Tag(6, rv, true) && RatVal(rv, d);
 		if(hit)
 			out = d;
 	}
 	else if(id == "GPSImgDirectionRef") {
 		Value rv;
-		hit = Tag(16, rv) && rv.Is<String>();
+		hit = Tag(16, rv, true) && rv.Is<String>();
 		if(hit) {
 			String s = rv.Get<String>();
 			out = s.Mid(0, 1);
@@ -1432,11 +1539,160 @@ bool WICRaster::Data::WicJpegFriendlyLookup(const String& id, Value& out) const
 	else if(id == "GPSImgDirection") {
 		Value rv;
 		double d;
-		hit = Tag(17, rv) && RatVal(rv, d);
+		hit = Tag(17, rv, true) && RatVal(rv, d);
 		if(hit)
 			out = d;
 	}
 
+	q->Release();
+	return hit;
+}
+
+// Task 47e: EXIF/GPS vocabulary synthesis from the WIC query system.
+// exif:<HEX tags> (EXIF sub-IFD at /app1/ifd/exif/) and gps:<DECIMAL>
+// (GPS sub-IFD at /app1/ifd/gps/) - notation mirrors plugin/jpg's 47c
+// surface (each namespace follows its own spec's convention). Enumeration
+// surface is reshaped in EnumMetaData (47f). Packed rational VALUES
+// (VT_UI8: num in the low 32 bits, den in the high - the empirically
+// verified 300/1 = 0x000000010000012C layout) are expanded to the RAW
+// flat {num, den, ...} contract. (The default PROPVARIANT branch routes
+// other vector forms through sPropToValue + WicAsValueArray; VT_UI8
+// singles and vectors are expanded above before it can see them.)
+bool WICRaster::Data::WicExifVocabLookup(const String& id, Value& out)
+{
+	if(!IsEqualGUID(cont, GUID_ContainerFormatJpeg) || !dec)
+		return false;
+	String lid = ToLower(id);   // case rule: lookup is case-insensitive
+	dword tag;
+	int    which;   // 0 = exif:, 1 = gps:
+	if(lid.StartsWith("exif:") && lid.GetCount() > 5)
+		which = 0;
+	else if(lid.StartsWith("gps:") && lid.GetCount() > 4)
+		which = 1;
+	else
+		return false;
+	String numtxt = lid.Mid(which ? 4 : 5);
+	if(numtxt.IsEmpty())
+		return false;
+	if(which == 0) {
+		if(numtxt.GetCount() > 4)
+			return false;                // exif: tags are 16-bit
+		for(int i = 0; i < numtxt.GetCount(); i++) {
+			char c = numtxt[i];
+			if(!IsDigit(c) && !(c >= 'a' && c <= 'f')
+			                && !(c >= 'A' && c <= 'F'))
+				return false;
+		}
+		tag = 0;   // manual hex accumulate (ScanInt has no String+radix form)
+		for(int i = 0; i < numtxt.GetCount(); i++) {
+			char c = numtxt[i];
+			tag = tag * 16 + (c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+		}
+	}
+	else {
+		for(int i = 0; i < numtxt.GetCount(); i++)
+			if(!IsDigit(numtxt[i]))
+				return false;
+		tag = (dword)ScanInt(numtxt);        // decimal notation
+		if(tag > 31)
+			return false;                // gps: tags are 0..31 (policy)
+	}
+	if(!tag && numtxt != "0")
+		return false;                    // ScanInt failed or junk
+
+	IWICBitmapFrameDecode *frame = NULL;
+	if(FAILED(dec->GetFrame(page_index, &frame)))
+		return false;
+	IWICMetadataQueryReader *q = sQueryReader(dec, frame, page_index);
+	frame->Release();
+	if(!q)
+		return false;
+
+	// Query path composed into a plain wchar_t buffer (literal-path rule:
+	// no U++ String/WString round-trip).
+	wchar_t path[64];
+	int pl = 0;
+	for(LPCWSTR s = (which == 0 ? L"/app1/ifd/exif/{ushort="
+	                            : L"/app1/ifd/gps/{ushort=");
+	    *s && pl < 63; s++)
+		path[pl++] = *s;
+	int digits = which == 0
+	    ? (tag <= 0xF ? 1 : tag <= 0xFF ? 2 : tag <= 0xFFF ? 3 : 4)
+	    : (tag <= 9 ? 1 : tag <= 99 ? 2 : 3);
+	wchar_t num[5];
+	int nt = 0;
+	dword t = tag;
+	do { num[nt++] = wchar_t(L'0' + t % 10); t /= 10; } while(t);
+	while(nt < digits)
+		num[nt++] = L'0';
+	for(int i = nt - 1; i >= 0 && pl < 63; i--)
+		path[pl++] = num[i];
+	if(pl < 63)
+		path[pl++] = L'}';
+	path[pl] = 0;
+
+	bool hit = false;
+	PROPVARIANT v;
+	PropVariantInit(&v);
+	if(SUCCEEDED(q->GetMetadataByName(path, &v))) {
+		switch(v.vt) {
+		case VT_I1: case VT_UI1:
+		case VT_I2: case VT_UI2:
+		case VT_I4: case VT_UI4:
+			out = Value((int)(v.vt == VT_I4 ? v.lVal : v.vt == VT_UI4
+			                  ? v.ulVal : v.vt == VT_I2 ? v.iVal
+			                  : v.vt == VT_UI2 ? v.uiVal
+			                  : v.vt == VT_I1 ? v.cVal : v.bVal));
+			hit = true;
+			break;
+		case VT_UI8: {
+			// Packed rational -> raw {num, den}.
+			int64 p = (int64)v.uhVal.QuadPart;
+			ValueArray va;
+			va.Add((int)(p & 0xFFFFFFFFLL));
+			va.Add((int)(p >> 32));
+			out = Value(va);
+			hit = true;
+			break;
+		}
+		case VT_VECTOR | VT_UI8: {
+			// Packed rational ARRAY -> flat {n1, d1, n2, d2, ...}.
+			ULONG n = v.cauh.cElems;
+			ValueArray va;
+			for(ULONG i = 0; i < n; i++) {
+				int64 p = (int64)v.cauh.pElems[i].QuadPart;
+				va.Add((int)(p & 0xFFFFFFFFLL));
+				va.Add((int)(p >> 32));
+			}
+			out = Value(va);
+			hit = true;
+			break;
+		}
+		case VT_LPSTR:
+			out = String(v.pszVal);
+			hit = true;
+			break;
+		case VT_LPWSTR:
+			out = WString(v.pwszVal).ToString();
+			hit = true;
+			break;
+		default: {
+			// Other vector forms via sPropToValue + WicAsValueArray
+			// (VT_VECTOR|VT_UI8 never lands here - case above).
+			Value vec = sPropToValue(v);
+			ValueArray in = WicAsValueArray(vec);
+			if(!in.IsEmpty()) {
+				ValueArray va;
+				for(int i = 0; i < in.GetCount(); i++)
+					va.Add(in[i]);
+				out = Value(va);
+				hit = true;
+			}
+			break;
+		}
+		}
+	}
+	PropVariantClear(&v);
 	q->Release();
 	return hit;
 }
@@ -1656,25 +1912,14 @@ Value WICRaster::GetMetaData(String id)
 		data->md_loaded = true;
 		data->LoadFrameMeta(data->page_index);
 	}
-	// Exact match first ("{ushort=33550}" style, as EnumMetaData reports):
+	// Contract-id exact match (md holds ONLY contract ids since 47f):
 	int f = data->md.Find(id);
 	if(f >= 0)
 		return data->md[f];
-	// Direct query fallback: WIC's TIFF enumerator does not list individual
-	// IFD tags (LoadFrameMeta can only harvest what enumeration yields),
-	// so arbitrary tags - e.g. GeoTIFF 33550 - must be queried by full
-	// path. Ids starting with '{' get the /ifd/ block prefix; ids starting
-	// with '/' or containing '/' are treated as explicit query paths and
-	// passed through verbatim (used by tests/probes).
-	if(*id == '{') {
-		Value v = data->QueryMeta("/ifd/" + id);
-		if(!v.IsNull())
-			return v;
-		// WIC misses TIFF IFD tags on every variant tested - fall through
-		// to our own parser, which understands the {ushort=N} form too.
-	}
-	if(id.Find('/') >= 0)
-		return data->QueryMeta(id);
+	// Task 47f (user decision: FULL RETIREMENT): no native-path lookup
+	// forms exist - neither '{ushort=N}' nor '/app1/ifd/...' query-path
+	// ids resolve. Metadata access is exactly the enumeration surface:
+	// legacy friendly keys plus the three numeric vocabularies.
 	// GeoTIFF / TIFF native-tag access: our own IFD parse (independent of
 	// WIC's query system, which does not expose these tags). Plugin/tif-
 	// compatible friendly keys ("epsg", "GK<n>", "geo_matrix", "nodata")
@@ -1686,6 +1931,8 @@ Value WICRaster::GetMetaData(String id)
 		if(data->WicPageKeyLookup(id, v))
 			return v;
 		if(data->WicJpegFriendlyLookup(id, v))
+			return v;
+		if(data->WicExifVocabLookup(id, v))
 			return v;
 		if(data->WicRawTagLookup(id, v))
 			return v;
@@ -2296,3 +2543,4 @@ INITIALIZER(WICRaster) {
 }
 
 #endif // PLATFORM_WIN32
+
