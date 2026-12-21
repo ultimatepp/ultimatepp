@@ -1201,6 +1201,9 @@ bool TIFRaster::Data::SeekPage(int pgx)
 	}
 
 	page_open = true;
+	// libtiff's RGBA reader flips the image IN PLACE inside the caller's raster buffer when the file's Orientation tag differs from req_orientation (FLIP_HORIZONTALLY loop writes through p_raster_start - the raster passed here is NULL because pixels arrive via the put callbacks), and it cannot rotate at all (values 5..8). Force the libtiff-visible orientation to the neutral TOPLEFT so setorientation() yields only FLIP_VERTICALLY - the same path every untagged file already takes; the real orientation is reported via GetInfo().orientation (EXIF-1) and applied by Raster::GetImage -> FlipImage, like every other plugin. page.orientation stays the file value for tiff_orientation metadata.
+	orientation = ORIENTATION_TOPLEFT;
+	TIFFSetField(tiff, TIFFTAG_ORIENTATION, (uint16)ORIENTATION_TOPLEFT);
 	const Page& page = pages[page_index];
 
 	size = Size(page.width, page.height);
@@ -1292,8 +1295,8 @@ Raster::Info TIFRaster::Data::GetInfo()
 	out.colors = (photometric == PHOTOMETRIC_PALETTE ? palette_count : 0);
 	out.dots = page.dot_size;
 	out.hotspot = Null;
-	const int info_orientation[] = { FLIP_NONE, FLIP_MIRROR_VERT, FLIP_ROTATE_180, FLIP_MIRROR_HORZ, FLIP_NONE, FLIP_ROTATE_CLOCKWISE, FLIP_TRANSPOSE, FLIP_ROTATE_ANTICLOCKWISE, FLIP_TRANSVERSE, FLIP_NONE}; // Map from TIFFTAG_ORIENTATION to U++ orientation
-	out.orientation = info_orientation[min((int)page.orientation,9)];
+	// U++ Info::orientation is a FlipMode equal to EXIF orientation - 1 (Raster::GetImage applies it via FlipImage). The old lookup table was row-order compensation for the libtiff pipeline; FetchPage now delivers BOTLEFT rows, so the decode is top-down and the same EXIF-1 mapping as plugin/jpg and plugin/wic applies.
+	out.orientation = (page.orientation >= 1 && page.orientation <= 8) ? clamp((int)page.orientation - 1, 0, 7) : FLIP_NONE;
 	return out;
 }
 
