@@ -63,6 +63,18 @@ static const word	TIFFTAG_GEOPIXELSCALE = 33550,
 					TIFFTAG_GDAL_NODATA = 42113,
 					TIFFTAG_RPCCOEFFICIENT = 50844;
 
+// libtiff names the tile data-location tags TIFFTAG_TILEOFFSETS /
+// TIFFTAG_TILEBYTECOUNTS (324/325); older headers only spell the
+// deprecated TIFFTAG_TILEOFFSET/TIFFTAG_TILEBYTECOUNT forms, which
+// TIFF_DISABLE_DEPRECATED (set above) may omit entirely - numeric
+// fallbacks make the receivers below header-version-proof.
+#ifndef TIFFTAG_TILEOFFSETS
+#define TIFFTAG_TILEOFFSETS 324
+#endif
+#ifndef TIFFTAG_TILEBYTECOUNTS
+#define TIFFTAG_TILEBYTECOUNTS 325
+#endif
+
 #ifndef FALSE			/* in case these macros already exist */
 #define FALSE	0		/* values of boolean */
 #endif
@@ -978,7 +990,7 @@ bool TIFRaster::Data::Create()
 
 		if(i == 0) {
 
-			word count = 0;
+			uint32 count = 0;   // libtiff writes a uint32 count; word (2 B) corrupted 2 stack bytes
 			word *geokeys = nullptr;
 			bool pixel_is_area = true; // Default is true, usually only DTM/DEM use 'RasterPixelIsPoint' and generally include the GeoKey in such case
 
@@ -1211,6 +1223,17 @@ static Value TiIntValue(const byte *buf, uint32 nelem)
 	return va;
 }
 
+static Value TiLongArrValue(const byte *buf, uint32 nelem)
+{
+	// libtiff 4.x keeps strip/tile offset+byte-count arrays as UINT64
+	// elements (task 50 diag proof: reading 324 with a 4-byte stride made
+	// element[1] the high dword of element[0] - 0 instead of 410).
+	ValueArray va;
+	for(uint32 i = 0; i < nelem; i++)
+		va.Add((int)Peek64le(buf + 8 * i));
+	return va;
+}
+
 static Value TiDblValue(const byte *buf, uint32 nelem)
 {
 	if(nelem == 1) {
@@ -1243,11 +1266,13 @@ void TIFRaster::Data::EnumerateTiffTags()
 	// are not fetched in this pass. Legacy friendly keys (incl.
 	// BITSPERSAMPLE/PHOTOMETRIC/SAMPLESPERPIXEL twins of 258/262/277 and
 	// the derived epsg/GK*/geo_matrix/nodata) remain frozen untouched.
-	uint16  u16;
-	uint32  u32;
-	double *dbl;
-	uint32  dcnt;
-	char   *astr;
+	uint16  u16 = 0;      // initialize - TIFFGetField leaves
+	uint32  u32 = 0;      // receivers untouched when a tag is absent, and
+	double *dbl = 0;      // reading an uninitialized local is UB the
+	uint32  dcnt = 0;     // Release build exploits
+	char   *astr = 0;
+	uint16 *sarr = 0;
+	uint64 *larr = 0;
 
 	if(TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &u32))
 		attr.GetAdd("tiff:256") = TiIntValue((byte *)&u32, 1);
@@ -1275,6 +1300,67 @@ void TIFRaster::Data::EnumerateTiffTags()
 		attr.GetAdd("tiff:33550") = TiDblValue((byte *)dbl, dcnt);
 	if(TIFFGetField(tiff, TIFFTAG_GDAL_NODATA, &astr) && astr)
 		attr.GetAdd("tiff:42113") = Value(String(astr));
+	// Task 49 (Tier 1): GeoTIFF/GDAL receivers - the extender registers
+	// all ten private tags; these close the raw-vocabulary parity gap
+	// with plugin/wic (whose own IFD parse exposes every tag). Same
+	// contract shapes as the 47d receivers: DOUBLE arrays -> flat double
+	// ValueArray, SHORT arrays -> int ValueArray, ASCII -> String.
+	// GeoKeyDirectory is exposed RAW (the derived epsg/GK<n> keys remain
+	// the interpreted view); GDALMetadata/RPCCoefficient are raw payloads.
+	if(TIFFGetField(tiff, TIFFTAG_INTERGRAPH_MATRIX, &dcnt, &dbl) && dcnt)
+		attr.GetAdd("tiff:33920") = TiDblValue((byte *)dbl, dcnt);
+	if(TIFFGetField(tiff, TIFFTAG_GEOTIEPOINTS, &dcnt, &dbl) && dcnt)
+		attr.GetAdd("tiff:33922") = TiDblValue((byte *)dbl, dcnt);
+	if(TIFFGetField(tiff, TIFFTAG_GEOTRANSMATRIX, &dcnt, &dbl) && dcnt)
+		attr.GetAdd("tiff:34264") = TiDblValue((byte *)dbl, dcnt);
+	if(TIFFGetField(tiff, TIFFTAG_GEOKEYDIRECTORY, &dcnt, &sarr) && dcnt)
+		attr.GetAdd("tiff:34735") = TiShortValue((byte *)sarr, dcnt);
+	if(TIFFGetField(tiff, TIFFTAG_GEODOUBLEPARAMS, &dcnt, &dbl) && dcnt)
+		attr.GetAdd("tiff:34736") = TiDblValue((byte *)dbl, dcnt);
+	if(TIFFGetField(tiff, TIFFTAG_GEOASCIIPARAMS, &astr) && astr)
+		attr.GetAdd("tiff:34737") = Value(String(astr));
+	if(TIFFGetField(tiff, TIFFTAG_GDAL_METADATA, &astr) && astr)
+		attr.GetAdd("tiff:42112") = Value(String(astr));
+	if(TIFFGetField(tiff, TIFFTAG_RPCCOEFFICIENT, &dcnt, &dbl) && dcnt)
+		attr.GetAdd("tiff:50844") = TiDblValue((byte *)dbl, dcnt);
+	// Task 50: storage-layout tags - exactly ONE family per directory,
+	// selected by the file's actual layout. The gate matters: libtiff
+	// shares td_stripoffsets/td_stripbytecounts storage between the strip
+	// and tile offset tags, so fetching both families on a tiled file
+	// would report the same array twice. Tile dimensions are SHORT
+	// (TIFF6 requires multiples of 16); offset/byte-count arrays are
+	// LONG[TIFFNumberOfTiles] resp. LONG[TIFFNumberOfStrips].
+	if(TIFFIsTiled(tiff)) {
+		// NB: libtiff exposes TILEWIDTH/TILELENGTH as uint32 through the
+		// API (SHORT on disk, same quirk as ImageWidth/Length) - receiving
+		// into a uint16 would corrupt the stack.
+		if(TIFFGetField(tiff, TIFFTAG_TILEWIDTH, &u32))
+			attr.GetAdd("tiff:322") = TiIntValue((byte *)&u32, 1);
+		if(TIFFGetField(tiff, TIFFTAG_TILELENGTH, &u32))
+			attr.GetAdd("tiff:323") = TiIntValue((byte *)&u32, 1);
+		if(TIFFGetField(tiff, TIFFTAG_TILEOFFSETS, &larr) && larr) {
+			uint32 tc = TIFFNumberOfTiles(tiff);
+			if(tc)
+				attr.GetAdd("tiff:324") = TiLongArrValue((byte *)larr, tc);
+		}
+		if(TIFFGetField(tiff, TIFFTAG_TILEBYTECOUNTS, &larr) && larr) {
+			uint32 tc = TIFFNumberOfTiles(tiff);
+			if(tc)
+				attr.GetAdd("tiff:325") = TiLongArrValue((byte *)larr, tc);
+		}
+	}
+	else {
+		if(TIFFGetField(tiff, TIFFTAG_STRIPOFFSETS, &larr) && larr) {
+			uint32 sc = TIFFNumberOfStrips(tiff);
+			if(sc)
+				attr.GetAdd("tiff:273") = TiLongArrValue((byte *)larr, sc);
+		}
+		if(TIFFGetField(tiff, TIFFTAG_STRIPBYTECOUNTS, &larr) && larr) {
+			uint32 sc = TIFFNumberOfStrips(tiff);
+			if(sc)
+				attr.GetAdd("tiff:279") = TiLongArrValue((byte *)larr, sc);
+		}
+	}
 }
 
 bool TIFRaster::Data::SeekPage(int pgx)
@@ -1372,7 +1458,9 @@ bool TIFRaster::Data::FetchPage()
 	imagebuf.SetCount(size.cy * row_bytes, 0);
 	req_orientation = pages[page_index].orientation;
 
-	bool res = TIFFRGBAImageGet(this, 0, width, height);
+	if(!TIFFRGBAImageGet(this, 0, width, height)) {
+		page_error = true;
+	}
 	TIFFRGBAImageEnd(this);
 	page_open = false;
 
