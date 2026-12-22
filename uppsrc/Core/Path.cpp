@@ -1084,23 +1084,28 @@ bool FileSystemInfo::FolderExists(String path) const
 	return !fi.IsEmpty() && fi[0].is_directory;
 }
 
-static void FindAllPaths_(Vector<String>& r, const String& dir, const char *patterns, dword opt)
+void FindAllPaths(const String& dir, Event<const String&> process, const char *patterns, dword opt)
 {
-	for(FindFile ff(dir + "/*.*"); ff; ff++) {
-		String p = ff.GetPath();
-		if(PatternMatchMulti(patterns, ff.GetName()) &&
-		   ((opt & FINDALLFILES) && ff.IsFile() || (opt & FINDALLFOLDERS) && ff.IsFolder()))
-			r.Add(ff.GetPath());
-		if(ff.IsFolder())
-			FindAllPaths_(r, ff.GetPath(), patterns, opt);
-	}
+	auto Scan = [&](auto&& self, const String& path) -> void {
+		for(FindFile ff(AppendFileName(path, "*.*")); ff; ff++) {
+			String file = ff.GetPath();
+			bool folder = ff.IsFolder();
+			if(PatternMatchMulti(patterns, ff.GetName()) &&
+			   ((opt & FINDALLFILES) && ff.IsFile() ||
+			    (opt & FINDALLFOLDERS) && folder))
+				process(file);
+			if(folder)
+				self(self, file);
+		}
+	};
+	Scan(Scan, dir);
 }
 
 Vector<String> FindAllPaths(const String& dir, const char *patterns, dword opt)
 {
-	Vector<String> r;
-	FindAllPaths_(r, dir, patterns, opt);
-	return r;
+	Vector<String> paths;
+	FindAllPaths(dir, [&](const String& path) { paths.Add(path); }, patterns, opt);
+	return paths;
 }
 
 }

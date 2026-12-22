@@ -1061,6 +1061,9 @@ void Ide::MainMenu(Bar& menu)
 		}
 		if(ai_diagnostics)
 			bar.Sub("Diagnostic", [this](Bar& menu) {
+				menu.Add("Show AILog in AI output", [this] {
+					ai_log_to_output = !ai_log_to_output;
+				}).Check(ai_log_to_output);
 				auto AddMenuFile = [&](const char *text, const char *file) {
 					menu.Add(text, [=] { EditFile(CacheFile(file)); });
 				};

@@ -1,4 +1,6 @@
-#include "IconDes.h"
+#include "IconDes.h"
+#include <ide/ide.h>
+#include <Painter/Painter.h>
 
 #define KEYNAMESPACE IconDesKeys
 #define KEYGROUPNAME "Icon designer"
@@ -163,6 +165,95 @@ void IconDes::ImageBar(Bar& bar)
 	bar.Add(c, AK_SMOOTHEN, IconDesImg::Smoothen(), THISBACK(Smoothen));
 }
 
+void IconDes::GenerateAIImage()
+{
+	if(!IsCurrent())
+		return;
+
+	String description;
+	if(!EditTextNotNull(description, "AI image generation", "Describe the image:", 4000))
+		return;
+
+	Ide *ide = TheIde();
+	if(!ide)
+		return;
+
+	if(ide->ai_working) {
+		Exclamation("An AI request is already running.");
+		return;
+	}
+
+	int provider = ide->GetCurrentModel();
+	if((provider == CHATGPT && ide->chatgpt_key.IsEmpty()) ||
+	   (provider == GEMINI && ide->gemini_key.IsEmpty())) {
+		Exclamation("Configure an AI API key in Setup / AI first.");
+		return;
+	}
+
+	int slot_key = ilist.GetKey();
+	Size sz = Current().image.GetSize();
+	if(sz.cx <= 0 || sz.cy <= 0) {
+		Exclamation("The current image has no canvas.");
+		return;
+	}
+
+	String instructions =
+		"Create one self-contained SVG image for the user's description. "
+		"Return only the complete SVG document, with no Markdown or explanation. "
+		"Use the requested width, height, and matching viewBox. "
+		"Use SVG vector shapes and inline styling only; do not use scripts, "
+		"external resources, or raster images.";
+
+	String prompt;
+	prompt << "Canvas size: " << sz.cx << " x " << sz.cy
+	       << " pixels. Use viewBox=\"0 0 " << sz.cx << " " << sz.cy
+	       << "\". Create this image:\n" << description;
+
+	Progress pi("Generating image with AI");
+	ide->AI(instructions, prompt, Null, pi);
+
+	if(pi.Canceled())
+		return;
+	if(ide->ai_error.GetCount()) {
+		Exclamation(ide->ai_error);
+		return;
+	}
+	if(!IsCurrent() || ilist.GetKey() != slot_key ||
+	   Current().image.GetSize() != sz) {
+		Exclamation("The current image changed while AI generation was running.");
+		return;
+	}
+
+	String svg = TrimBoth(ide->ai_result);
+	if(svg.StartsWith("```")) {
+		int eol = svg.Find('\n');
+		if(eol < 0) {
+			Exclamation("The AI response did not contain an SVG document.");
+			return;
+		}
+		svg = svg.Mid(eol + 1);
+	}
+	int fence = svg.Find("\n```");
+	if(fence >= 0)
+		svg.Trim(fence);
+	svg = TrimBoth(svg);
+
+	if(!IsSVG(~svg)) {
+		Exclamation("The AI response is not a valid SVG document.");
+		return;
+	}
+
+	Image image = RenderSVGImage(sz, ~svg);
+	if(IsNull(image)) {
+		Exclamation("The generated SVG could not be rendered.");
+		return;
+	}
+
+	CancelSelect();
+	SaveUndo();
+	Current().image = image;
+	Reset();
+}
 void IconDes::DrawBar(Bar& bar)
 {
 	using namespace IconDesKeys;
@@ -189,6 +280,7 @@ void IconDes::DrawBar(Bar& bar)
 	   .Check(tool == &IconDes::HotSpotTool);
 	bar.Add(AK_TEXT, IconDesImg::Text(), THISBACK(Text))
 	   .Check(textdlg.IsOpen());
+	bar.Add("Generate image with AI...", [this] { GenerateAIImage(); });
 	bar.Separator();
 	bar.Add("Antialiased", IconDesImg::aa(),
 	        [this] { antialiased = !antialiased; Refresh(); SetBar(); })

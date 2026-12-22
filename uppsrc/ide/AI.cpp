@@ -1,4 +1,5 @@
 #include "ide.h"
+#include <plugin/png/png.h>
 
 #define LDUMP(x)  // DUMP(x)
 #define LLOG(x)   // LOG(x)
@@ -16,6 +17,28 @@ String ResolveAIFilePath(const String& path)
 			return file;
 	}
 	return Null;
+}
+
+String ProcessPackageInstructions(const String& path, Event<String> resource)
+{
+	String text = LoadFile(path);
+	if(IsNull(text))
+		return Null;
+
+	String instructions;
+	StringStream input(text);
+	while(!input.IsEof()) {
+		String line = input.GetLine();
+		String directive = TrimLeft(line);
+		if(directive.TrimStart("#resources ") || directive.TrimStart("#resources\t")) {
+			String relative = TrimBoth(directive);
+			if(relative.GetCount())
+				resource(NormalizePath(AppendFileName(GetFileFolder(path), relative)));
+		}
+		else
+			instructions << line << "\n";
+	}
+	return instructions;
 }
 
 bool DocEditEnter::Key(dword key, int count)
@@ -56,6 +79,12 @@ bool Ide::AI_IDExists(const String& id)
 
 void Ide::AI_Start(const String& instructions, const String& prompt_, const String& prev_id)
 {
+	AI_Start(instructions, prompt_, prev_id, Vector<Image>());
+}
+
+void Ide::AI_Start(const String& instructions, const String& prompt_, const String& prev_id,
+                   const Vector<Image>& images)
+{
 #ifdef _DEBUG
 //	HttpRequest::Trace();
 #endif
@@ -90,14 +119,33 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 	ai_http.NewRequest();
 	ai_http.Timeout(0);
 
+	Vector<String> image_data;
+	for(const Image& image : images)
+		if(!image.IsEmpty())
+			image_data.Add(Base64Encode(PNGEncoder().SaveString(image)));
+
 	Upp::Json request;
 	if(GetCurrentModel() == GEMINI) {
 		ai_http.Url("https://generativelanguage.googleapis.com/v1beta/interactions?key="
 		            + UrlEncode(gemini_key));
 
 		request("model", ai_model)
-		       ("system_instruction", instructions)
-		       ("input", prompt);
+		       ("system_instruction", instructions);
+
+		if(image_data.GetCount()) {
+			Upp::JsonArray input;
+			Upp::Json text_part("type", "text");
+			text_part("text", prompt);
+			input << text_part;
+			for(const String& data : image_data) {
+				Upp::Json image_part("type", "image");
+				image_part("data", data)("mime_type", "image/png");
+				input << image_part;
+			}
+			request("input", input);
+		}
+		else
+			request("input", prompt);
 
 		if(prev_id.GetCount())
 			request("previous_interaction_id", prev_id);
@@ -109,9 +157,28 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 		request("model", ai_model)
 		       ("prompt_cache_key", "experimental_query")
 		       ("instructions", instructions)
-		       ("input", prompt)
 		       ("max_output_tokens", 100000)
 		       ("background", true);
+
+		if(image_data.GetCount()) {
+			Upp::JsonArray content;
+			Upp::Json text_part("type", "input_text");
+			text_part("text", prompt);
+			content << text_part;
+			for(const String& data : image_data) {
+				Upp::Json image_part("type", "input_image");
+				image_part("image_url", "data:image/png;base64," + data);
+				content << image_part;
+			}
+
+			Upp::Json message("role", "user");
+			message("content", content);
+			Upp::JsonArray input;
+			input << message;
+			request("input", input);
+		}
+		else
+			request("input", prompt);
 
 		if(prev_id.GetCount())
 			request("previous_response_id", prev_id);
@@ -240,7 +307,31 @@ String Ide::GetAISummaries()
 	String summaries = "*HEADER SUMMARIES*\n";
 	const Workspace& wspc = GetIdeWorkspace();
 	for(int i = 0; i < wspc.GetCount(); i++)
-		summaries << LoadFile(SourcePath(wspc[i], "ai/summary.ai.txt"));
+		summaries << LoadFile(SourcePath(wspc[i], "ai/summary.ai.txt")) << "\n";
+
+	Index<String> processed;
+	for(int i = 0; i < wspc.GetCount(); i++)
+		for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" })
+			ProcessPackageInstructions(SourcePath(wspc[i], name), [&](String directory) {
+				if(processed.Find(directory) < 0) {
+					processed.Add(directory);
+					String content = LoadFile(AppendFileName(directory, "resource-summary.ai.txt"));
+					if(IsNull(content)) {
+						VectorMap<String, Vector<String>> files;
+						String prefix = AppendFileName(directory, "");
+						FindAllPaths(directory, [&](const String& path) {
+							String relative = UnixPath(path.Mid(prefix.GetCount()));
+							files.GetAdd(GetFileFolder(relative)).Add("//" + relative);
+						});
+						for(const auto& folder : ~files)
+							content << Join(folder.value, ", ") << ":\n";
+					}
+					String alias = GetFileName(directory);
+					content.Replace("//", alias + '/');
+					if(content.GetCount())
+						summaries << "\n\n*RESOURCE DIRECTORY " << alias << "*\n" << content << "\n";
+				}
+			});
 	return summaries;
 }
 
@@ -255,8 +346,9 @@ String Ide::GetAIProjectInstructions() const
 	const Workspace& wspc = GetIdeWorkspace();
 	for(int i = 0; i < wspc.GetCount(); i++) {
 		const String& package = wspc[i];
-		for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" }) {
-			String text = LoadFile(SourcePath(package, name));
+		for(const char *name : { "instructions.ai.txt", "instructions.ai.md", "instructions.ai" }) {
+			String file = SourcePath(package, name);
+			String text = ProcessPackageInstructions(file, Null);
 			if(!IsNull(text) && text.GetCount())
 				instructions << "\n\n*PACKAGE INSTRUCTIONS (" << package << "/" << name << "):*\n" << text;
 		}
@@ -410,6 +502,9 @@ void Ide::AILog(const String& text)
 	s << "\n" << text;
 	ai_prompt <<= s;
 	ai_prompt.SetCursor(INT_MAX);
+
+	if(ai_log_to_output)
+		AIAppendOutput("[1 \1" + text + "\1&]", false);
 }
 
 bool Ide::AI_DoMore()
@@ -428,16 +523,43 @@ bool Ide::AI_DoMore(const String& instructions)
 		}
 		if(q >= 0) {
 			String path = ai_result.Mid(q);
-			for(const char *delim : { "\n", "⚡" }) {
+			for(const char *delim : { "\n", "⚡", "🔖", "🏷" }) {
 				int q = path.Find(delim);
 				if(q >= 0)
 					path.Trim(q);
 			}
 			LLOG("GET FILE " << path);
-			if(path.Find("../") < 0 && path.Find("..\\") < 0) { // do not allow 'escaping' the sandbox by using ..
+			if(path.Find("../") < 0 && path.Find("..\\") < 0) { // do not allow escaping the sandbox
+				Vector<String> files;
+				bool resource_alias = false;
+				String resource_dir;
+				int slash = path.Find('/');
+				if(slash > 0) {
+					String alias = path.Mid(0, slash);
+					const Workspace& workspace = GetIdeWorkspace();
+					for(int i = 0; i < workspace.GetCount(); i++)
+						for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" }) {
+							String instruction_file = SourcePath(workspace[i], name);
+							ProcessPackageInstructions(instruction_file, [&](String dir) {
+								if(DirectoryExists(dir) && GetFileName(dir) == alias) {
+									resource_alias = true;
+									resource_dir = dir;
+								}
+							});
+						}
+				}
+				if(resource_alias) {
+					String relative = path.Mid(slash + 1);
+					if(!IsFullPath(relative) && relative.Find("..") < 0)
+						files.Add(AppendFileName(resource_dir, relative));
+				}
+				else
+					for(String n : GetUppDirs())
+						files.Add(n + "/" + path);
+
 				String code;
-				for(String n : GetUppDirs()) {
-					FileIn in(n + "/" + path);
+				for(const String& filename : files) {
+					FileIn in(filename);
 					if(in) {
 						code << "TIME: " << Time(in.GetTime()) << "\n";
 						if(!stamp) {
@@ -581,7 +703,7 @@ String Ide::AIResult()
 	String preferences;
 	auto FindMarker = [&](const char *marker) {
 		int q = ai_result.Find(marker);
-		return q > 0 ? ai_result[q - 1] == '\n' ? q : -1 : q;
+		return q > 0 ? ai_result[q - 1] != '\"' ? q : -1 : q;
 	};
 	for(;;) {
 		static String preferences_marker("🔖");
@@ -870,10 +992,8 @@ struct AIDiffDlg : TopWindow {
 	void ShowFile()
 	{
 		int i = files.GetCursor();
-		if(i >= 0 && i < entry.GetCount()) {
+		if(i >= 0 && i < entry.GetCount())
 			diff.Set(entry[i].original, entry[i].generated);
-			Title("AI generated code - " + entry[i].path);
-		}
 	}
 
 	void Apply()
@@ -921,9 +1041,9 @@ struct AIDiffDlg : TopWindow {
 		Close();
 	}
 
-	AIDiffDlg(const VectorMap<String, String>& generated)
+	AIDiffDlg(const VectorMap<String, String>& generated, const char *lbl)
 	{
-		Title("AI generated changes");
+		Title(lbl);
 		Sizeable().Zoomable();
 		
 		SetRect(GetWorkArea().Deflated(DPI(100)));
@@ -991,7 +1111,6 @@ void Ide::AILink(const String& link)
 		if(q < 0)
 			return;
 
-		SaveAIChat();
 		ai_qtf.Trim(q);
 		ai_qtf << "&&";
 		ai_chat_id = AsString(Uuid::Create());
@@ -1032,7 +1151,7 @@ void Ide::AILink(const String& link)
 			return;
 		}
 
-		AIDiffDlg& dlg = CreateNewWindow<AIDiffDlg>(files);
+		AIDiffDlg& dlg = CreateNewWindow<AIDiffDlg>(files, ai_label);
 		dlg.OpenMain();
 		return;
 	}

@@ -5,7 +5,13 @@
 
 void Ide::AI(const String& instructions, const String& prompt, const String& prev_id, Progress& pi)
 {
-	AI_Start(instructions, prompt, prev_id);
+	AI(instructions, prompt, prev_id, Vector<Image>(), pi);
+}
+
+void Ide::AI(const String& instructions, const String& prompt, const String& prev_id,
+             const Vector<Image>& images, Progress& pi)
+{
+	AI_Start(instructions, prompt, prev_id, images);
 	while(!AI_DoMore(instructions))
 		if(pi.StepCanceled())
 			ai_stop = true;
@@ -242,22 +248,15 @@ void Ide::AIResourceSummary(const String& directory)
 
 	VectorMap<String, Vector<Tuple<String, int64>>> folder_files;
 
-	auto scan = [&](auto&& self, const String& full, const String& rel) -> void {
-		for(FindFile ff(AppendFileName(full, "*")); ff; ff.Next()) {
-			String name = ff.GetName();
-			if(name == "." || name == ".." || ff.IsSymLink())
-				continue;
-
-			String child = rel.GetCount() ? rel + "/" + name : name;
-			if(ff.IsFolder())
-				self(self, ff.GetPath(), child);
-			else
-			if(ff.IsFile() && !PathIsEqual(ff.GetPath(), output)) {
-				folder_files.GetAdd(rel).Add(MakeTuple(child, ff.GetLength()));
-			}
-		}
-	};
-	scan(scan, root, Null);
+	String prefix = AppendFileName(root, "");
+	FindAllPaths(root, [&](const String& path) {
+		if(PathIsEqual(path, output))
+			return;
+		String relative = UnixPath(path.Mid(prefix.GetCount()));
+		int64 size = GetFileLength(path);
+		if(size >= 0)
+			folder_files.GetAdd(GetFileFolder(relative)).Add(MakeTuple(relative, size));
+	});
 
 	if(!ai_pane.GetParent())
 		AIPane();

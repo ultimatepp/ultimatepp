@@ -339,6 +339,8 @@ class JsonIO;
 
 #include "CharFilter.h"
 
+#include "Function.h"
+
 #include "Path.h"
 
 #include "SplitMerge.h"
@@ -355,7 +357,6 @@ class JsonIO;
 #include "Uuid.h"
 #include "Ptr.h"
 
-#include "Function.h"
 
 #include "Callback.h"
 
