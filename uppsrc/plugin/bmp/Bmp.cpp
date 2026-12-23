@@ -1,3 +1,4 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
 #include "bmp.h"
 
 namespace Upp {
@@ -112,11 +113,18 @@ bool BMPRaster::Create()
 	info.bpp = header.biBitCount;
 	info.dots = GetDotSize(size, header.biXPelsPerMeter, header.biYPelsPerMeter);
 	info.hotspot = Point(0, 0);
-	info.colors = fmt.GetColorCount();
+	info.colors = fmt.GetPaletteCount();
 	topdown = header.biHeight < 0;
 	row_bytes = (fmt.GetByteCount(size.cx) + 3) & ~3;
 	scanline.Alloc(row_bytes);
 	soff = stream.GetPos();
+	// TRUNCATION FIX: reject if the stream cannot hold the declared pixel
+	// data (matches WIC; suite witness: trunc.bmp accepted as zero image).
+	int64 avail = stream.GetSize() - soff;
+	if(avail >= 0 && stream.GetSize() && avail < (int64)size.cy * row_bytes && header.biCompression != 1 && header.biCompression != 2) {
+		SetError();
+		return false;
+	}
 
 	if(header.biBitCount == 8 && header.biCompression == 1 /* BI_RLE8 */) {
 		ImageBuffer ib(size);
@@ -255,7 +263,6 @@ Raster::Line BMPRaster::GetLine(int line)
 	byte *ptr = new byte[row_bytes];
 	if(!IsError()) {
 		Stream& stream = GetStream();
-		topdown = false;
 		stream.Seek(soff + (topdown ? line * row_bytes : (size.cy - line - 1) * row_bytes));
 		if(stream.GetAll(ptr, row_bytes))
 			return Line(ptr, this, true);
@@ -290,3 +297,5 @@ INITIALIZER(BMPRaster)
 }
 
 }
+
+#endif
