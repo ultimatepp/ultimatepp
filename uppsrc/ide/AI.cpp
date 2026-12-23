@@ -865,26 +865,16 @@ String Ide::AIResult()
 			if(q >= 0)
 				file = Split(ZstdDecompress(ai_file[q]), '\n', false);
 			else {
-				if(IsFullPath(m.key) || m.key.Find("..") >= 0) {
-					error = "Invalid new-file path";
-					break;
-				}
 				bool can_create = false;
 				for(String n : GetUppDirs()) {
 					String orig = AppendFileName(n, m.key);
-					if(FileExists(orig)) {
-						error = "Original content missing";
+					if(DirectoryExists(GetFileFolder(orig))) {
+						can_create = true;
 						break;
 					}
-					if(DirectoryExists(GetFileFolder(orig)))
-						can_create = true;
 				}
-				if(error.GetCount())
-					break;
-				if(!can_create) {
-					error = "Target directory not found";
-					break;
-				}
+				if(IsFullPath(m.key) || m.key.Find("..") >= 0 || !can_create)
+					error = "Invalid new-file path";
 			}
 			Sort(m.value, [](const auto& a, const auto& b) {
 				return a.line > b.line;
@@ -980,6 +970,7 @@ struct AIDiffDlg : TopWindow {
 		String target;
 		String original;
 		String generated;
+		bool   is_new = false;
 	};
 
 	Vector<Entry> entry;
@@ -994,6 +985,67 @@ struct AIDiffDlg : TopWindow {
 		int i = files.GetCursor();
 		if(i >= 0 && i < entry.GetCount())
 			diff.Set(entry[i].original, entry[i].generated);
+	}
+
+	bool AddToPackage0(const Entry& e)
+	{
+		Ide *ide = TheIde();
+		if(!ide)
+			return false;
+
+		String target = NormalizePath(e.target);
+		const Workspace& workspace = ide->IdeWorkspace();
+		for(int i = 0; i < workspace.GetCount(); i++) {
+			const String& package_name = workspace[i];
+			const Package& pkg = workspace.GetPackage(i);
+			for(const Package::File& f : pkg.file)
+				if(PathIsEqual(NormalizePath(SourcePath(package_name, f)), target))
+					return true;
+		}
+		String package;
+		String relative;
+		String target_dir = GetFileFolder(target);
+		for(int i = 0; i < workspace.GetCount(); i++) {
+			String package_dir = NormalizePath(PackageDirectory(workspace[i]));
+			if(!package_dir.IsEmpty() && PathIsEqual(package_dir, target_dir)) {
+				package = workspace[i];
+				relative = GetFileName(target);
+				break;
+			}
+		}
+
+		if(IsNull(package))
+			return false;
+
+		if(ide->actualpackage == package) {
+			ide->actual.file.Add() = relative;
+			ide->SaveLoadPackage();
+			return true;
+		}
+
+		ide->SavePackage();
+		Package pkg;
+		String package_file = PackageFile(package);
+		if(!pkg.Load(package_file))
+			return false;
+
+		pkg.file.Add() = relative;
+		if(!pkg.Save(package_file))
+			return false;
+
+		InvalidatePackageCache();
+		ide->SaveLoadPackage();
+		return true;
+	}
+
+	bool AddToPackage(const Entry& e)
+	{
+		if(AddToPackage0(e))
+			return true;
+
+		Exclamation("Could not add " + e.path +
+		            " to its package.&The file was saved, but may not be included in the package.");
+		return false;
 	}
 
 	void Apply()
@@ -1019,6 +1071,7 @@ struct AIDiffDlg : TopWindow {
 
 		e.original = content;
 		diff.Set(e.original, e.generated);
+		AddToPackage(e);
 	}
 
 	void ApplyAll()
@@ -1032,6 +1085,10 @@ struct AIDiffDlg : TopWindow {
 			if(!SaveFile(e.target, e.generated)) {
 				Exclamation("Failed to write " + e.path +
 				            ".&Some files may already have been applied.");
+				ShowFile();
+				return;
+			}
+			if(!AddToPackage(e)) {
 				ShowFile();
 				return;
 			}
