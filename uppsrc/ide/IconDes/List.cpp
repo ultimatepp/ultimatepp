@@ -207,6 +207,21 @@ void IconDes::InsertImage()
 {
 	WithImageLayout<TopWindow> dlg;
 	PrepareImageDlg(dlg);
+	String name;
+	for(int n = 1;; n++) {
+		name = "icon";
+		name << n;
+		bool unique = true;
+		for(const Slot& c : slot)
+			if(c.name == name) {
+				unique = false;
+				break;
+			}
+		if(unique)
+			break;
+	}
+	dlg.name <<= name;
+	dlg.name.SetSelection();
 	for(;;) {
 		SyncDlg(dlg);
 		int c = dlg.Run();

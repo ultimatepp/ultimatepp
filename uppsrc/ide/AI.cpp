@@ -405,7 +405,6 @@ String Ide::general_instructions = R"(
 	You recieve a *HEADER SUMMARIES* - this is not the task, only resource to accomplish it.
 	You may receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range.
 	You may recieve a ⚡CURRENT_PACKAGE marker identifying a directory that contains multiple source files.
-	If a ⚡ERRORS section is supplied, it contains the current IDE diagnostics.
 	When asked to "Fix errors", inspect the referenced source and address the supplied diagnostics, fixing root causes where possible. Provide edits using the normal patch format, and do not claim a diagnostic is fixed unless the changes address it. Without a ⚡ERRORS section, do not assume there are errors to fix.
 
 	1. Identify the task.
@@ -516,6 +515,7 @@ bool Ide::AI_DoMore(const String& instructions)
 {
 	if(AI_Do()) {
 		int q = ai_result.FindAfter("⚡GET ");
+		DDUMP(q);
 		bool stamp = false;
 		if(q < 0) {
 			stamp = true;
@@ -529,6 +529,7 @@ bool Ide::AI_DoMore(const String& instructions)
 					path.Trim(q);
 			}
 			LLOG("GET FILE " << path);
+			String code = "!FILE DOES NOT EXIST!";
 			if(path.Find("../") < 0 && path.Find("..\\") < 0) { // do not allow escaping the sandbox
 				Vector<String> files;
 				bool resource_alias = false;
@@ -557,11 +558,10 @@ bool Ide::AI_DoMore(const String& instructions)
 					for(String n : GetUppDirs())
 						files.Add(n + "/" + path);
 
-				String code;
 				for(const String& filename : files) {
 					FileIn in(filename);
 					if(in) {
-						code << "TIME: " << Time(in.GetTime()) << "\n";
+						code = "TIME: " << Time(in.GetTime()) << "\n";
 						if(!stamp) {
 							String raw;
 							int ii = 0;
@@ -574,12 +574,13 @@ bool Ide::AI_DoMore(const String& instructions)
 							ai_file.RemoveKey(path);
 							ai_file.Add(path, ZstdCompress(raw));
 						}
-						AILog((stamp ? "GET_TIME " : "GET ") + path);
-						AI_Start(instructions, code, ai_responseId);
-						return false;
+						break;
 					}
 				}
 			}
+			AILog((stamp ? "GET_TIME " : "GET ") + path);
+			AI_Start(instructions, code, ai_responseId);
+			return false;
 		}
 
 		if(IsNull(ai_error))

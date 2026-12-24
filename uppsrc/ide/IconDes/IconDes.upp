@@ -21,6 +21,7 @@ file
 	Image.cpp,
 	Smoothen.cpp,
 	Text.cpp,
+	AI.cpp,
 	Bar.cpp,
 	EditPos.cpp,
 	ImlFile.cpp,
