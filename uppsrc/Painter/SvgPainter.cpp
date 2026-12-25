@@ -7,14 +7,15 @@ namespace Upp {
 SvgPainter::State::State()
 	: transform(Xform2D::Identity()), opacity(1), line_width(1),
 	  miter_limit(4), linecap(LINECAP_BUTT), linejoin(LINEJOIN_MITER),
-	  evenodd(false)
+	  evenodd(false), dash_start(0)
 {}
 
 SvgPainter::State::State(const State& s)
 	: transform(s.transform), opacity(s.opacity), line_width(s.line_width),
 	  miter_limit(s.miter_limit), linecap(s.linecap), linejoin(s.linejoin),
-	  evenodd(s.evenodd), clip(s.clip)
+	  evenodd(s.evenodd), clip(s.clip), mask(s.mask), dash_start(s.dash_start)
 {
+	dash = clone(s.dash);
 	stops = clone(s.stops);
 }
 
@@ -29,14 +30,16 @@ SvgPainter::State& SvgPainter::State::operator=(const State& s)
 		linejoin = s.linejoin;
 		evenodd = s.evenodd;
 		clip = s.clip;
+		mask = s.mask;
+		dash = clone(s.dash);
+		dash_start = s.dash_start;
 		stops = clone(s.stops);
 	}
 	return *this;
 }
 
-
 SvgPainter::SvgPainter(Sizef sz)
-	: size(sz), has_current(false), next_id(0)
+	: size(sz), has_current(false), path_painted(false), next_id(0)
 {}
 
 String SvgPainter::Number(double x)
@@ -75,6 +78,14 @@ void SvgPainter::AppendClip(String& out) const
 	if(!state.clip.IsEmpty())
 		out << " clip-path=\"url(#" << state.clip << ")\"";
 }
+void SvgPainter::AppendMask(String& out) const
+{
+	if(state.mask.IsEmpty())
+		return;
+	if(!mask_stack.IsEmpty() && mask_stack.Top().inherited_mask == state.mask)
+		return;
+	out << " mask=\"url(#" << state.mask << ")\"";
+}
 
 void SvgPainter::AppendOpacity(String& out, const RGBA& color) const
 {
@@ -92,16 +103,35 @@ void SvgPainter::AppendStrokeStyle(String& out) const
 	    << " stroke-linecap=\"" << caps[clamp(state.linecap, 0, 2)]
 	    << "\" stroke-linejoin=\"" << joins[clamp(state.linejoin - LINEJOIN_MITER, 0, 2)]
 	    << "\" stroke-miterlimit=" << NumberQ(state.miter_limit);
+	if(!state.dash.IsEmpty()) {
+		out << " stroke-dasharray=\"";
+		for(int i = 0; i < state.dash.GetCount(); i++) {
+			if(i)
+				out << " ";
+			out << Number(state.dash[i]);
+		}
+		out << "\"";
+		if(state.dash_start != 0)
+			out << " stroke-dashoffset=" << NumberQ(-state.dash_start);
+	}
 }
 
 void SvgPainter::ResetPath()
 {
 	path.Clear();
 	has_current = false;
+	path_painted = false;
+}
+
+void SvgPainter::PreparePath()
+{
+	if(path_painted)
+		ResetPath();
 }
 
 void SvgPainter::EnsureCurrent()
 {
+	PreparePath();
 	if(!has_current)
 		MoveOp(Pointf(0, 0), false);
 }
@@ -117,6 +147,8 @@ void SvgPainter::EmitPath(const String& fill, const RGBA& color, double width)
 		ResetPath();
 		return;
 	}
+	if(fill != "none" && !path_painted)
+		CloseOp();
 
 	body << "<path d=\"" << path << "\" fill=\"" << fill << "\"";
 	if(fill != "none") {
@@ -138,8 +170,9 @@ void SvgPainter::EmitPath(const String& fill, const RGBA& color, double width)
 		body << " fill-rule=\"evenodd\"";
 	AppendTransform(body);
 	AppendClip(body);
+	AppendMask(body);
 	body << "/>";
-	ResetPath();
+	path_painted = true;
 }
 
 void SvgPainter::EmitStrokePath(const String& stroke, double width)
@@ -156,8 +189,9 @@ void SvgPainter::EmitStrokePath(const String& stroke, double width)
 	AppendStrokeStyle(body);
 	AppendTransform(body);
 	AppendClip(body);
+	AppendMask(body);
 	body << "/>";
-	ResetPath();
+	path_painted = true;
 }
 
 String SvgPainter::MakeGradient(const String& attrs, const RGBA& color1,
@@ -173,21 +207,15 @@ String SvgPainter::MakeGradient(const String& attrs, const RGBA& color1,
 	     << "\" gradientUnits=\"userSpaceOnUse\" " << attrs
 	     << " spreadMethod=\"" << spread << "\">";
 
-	if(state.stops.IsEmpty()) {
-		defs << "<stop offset=" << NumberQ(0)
-		     << " stop-color=\"" << ColorString(color1)
-		     << "\" stop-opacity=" << NumberQ(color1.a / 255.0) << "/>"
-		     << "<stop offset=" << NumberQ(1)
-		     << " stop-color=\"" << ColorString(color2)
-		     << "\" stop-opacity=" << NumberQ(color2.a / 255.0) << "/>";
-	}
-	else {
-		for(const Stop& stop : state.stops)
-			defs << "<stop offset=" << NumberQ(stop.pos)
-			     << " stop-color=\"" << ColorString(stop.color)
-			     << "\" stop-opacity=" << NumberQ(stop.color.a / 255.0)
-			     << "/>";
-	}
+	auto AddStop = [&](double pos, const RGBA& color) {
+		defs << "<stop offset=" << NumberQ(pos)
+		     << " stop-color=\"" << ColorString(color)
+		     << "\" stop-opacity=" << NumberQ(color.a / 255.0) << "/>";
+	};
+	AddStop(0, color1);
+	for(const Stop& stop : state.stops)
+		AddStop(stop.pos, stop.color);
+	AddStop(1, color2);
 	defs << "</" << tag << ">";
 	return id;
 }
@@ -318,6 +346,7 @@ void SvgPainter::ClearOp(const RGBA& color)
 
 void SvgPainter::MoveOp(const Pointf& p, bool rel)
 {
+	PreparePath();
 	Pointf q = rel && has_current ? current + p : p;
 	path << "M ";
 	AppendPoint(q);
@@ -385,6 +414,7 @@ void SvgPainter::CubicOp(const Pointf& p2, const Pointf& p, bool rel)
 
 void SvgPainter::ArcOp(const Pointf& c0, const Pointf& r0, double angle, double sweep, bool rel)
 {
+	PreparePath();
 	Pointf center = rel && has_current ? current + c0 : c0;
 	double rx = fabs(r0.x), ry = fabs(r0.y);
 	if(rx == 0 || ry == 0) {
@@ -427,6 +457,7 @@ void SvgPainter::SvgArcOp(const Pointf& r, double xangle, bool large, bool sweep
 
 void SvgPainter::CloseOp()
 {
+	PreparePath();
 	if(has_current) {
 		path << "Z ";
 		current = subpath_start;
@@ -438,7 +469,6 @@ void SvgPainter::DivOp()
 	CloseOp();
 	has_current = false;
 }
-
 
 void SvgPainter::FillOp(const RGBA& color)
 {
@@ -592,16 +622,12 @@ void SvgPainter::ClipOp()
 {
 	String id = String("clip") << AsString(++next_id);
 	defs << "<clipPath id=\"" << id << "\" clipPathUnits=\"userSpaceOnUse\">";
-	if(!state.clip.IsEmpty())
-		defs << "<g clip-path=\"url(#" << state.clip << ")\">";
 	defs << "<path d=\"" << path << "\"";
 	AppendTransform(defs);
-	defs << "/>";
-	if(!state.clip.IsEmpty())
-		defs << "</g>";
-	defs << "</clipPath>";
+	AppendClip(defs);
+	defs << "/></clipPath>";
 	state.clip = id;
-	ResetPath();
+	path_painted = true;
 }
 
 void SvgPainter::CharacterOp(const Pointf& p, int ch, Font fnt)
@@ -646,8 +672,11 @@ void SvgPainter::EvenOddOp(bool evenodd)
 	state.evenodd = evenodd;
 }
 
-void SvgPainter::DashOp(const Vector<double>&, double)
-{}
+void SvgPainter::DashOp(const Vector<double>& dash, double start)
+{
+	state.dash = clone(dash);
+	state.dash_start = start;
+}
 
 void SvgPainter::InvertOp(bool)
 {}
@@ -670,13 +699,53 @@ void SvgPainter::EndOp()
 {
 	if(stack.IsEmpty())
 		return;
+
+	if(!mask_stack.IsEmpty() && stack.GetCount() == mask_stack.Top().depth) {
+		body << "</g>";
+		state = stack.Top();
+		stack.Drop();
+
+		MaskCapture& capture = mask_stack.Top();
+		if(!capture.inherited_mask.IsEmpty())
+			body << "</g>";
+
+		String content = pick(body);
+		String id = capture.id;
+		String previous_body = pick(capture.body);
+		mask_stack.Drop();
+
+		defs << "<mask id=\"" << id << "\""
+		     << " maskUnits=\"userSpaceOnUse\""
+		     << " maskContentUnits=\"userSpaceOnUse\""
+		     << " mask-type=\"luminance\""
+		     << " x=" << NumberQ(0) << " y=" << NumberQ(0)
+		     << " width=" << NumberQ(size.cx)
+		     << " height=" << NumberQ(size.cy) << ">"
+		     << content << "</mask>";
+
+		body = pick(previous_body);
+		state.mask = id;
+		return;
+	}
+
 	body << "</g>";
 	state = stack.Top();
 	stack.Drop();
 }
 
 void SvgPainter::BeginMaskOp()
-{}
+{
+	MaskCapture& capture = mask_stack.Add();
+	capture.id = String("mask") << AsString(++next_id);
+	capture.body = pick(body);
+	capture.inherited_mask = state.mask;
+	body.Clear();
+
+	if(!capture.inherited_mask.IsEmpty())
+		body << "<g mask=\"url(#" << capture.inherited_mask << ")\">";
+	BeginOp();
+	capture.depth = stack.GetCount();
+}
 
 void SvgPainter::BeginOnPathOp(double, bool)
 {}

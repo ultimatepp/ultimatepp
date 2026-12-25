@@ -20,6 +20,9 @@ class SvgPainter : public Painter {
 		int linejoin;
 		bool evenodd;
 		String clip;
+		String mask;
+		Vector<double> dash;
+		double dash_start;
 		Vector<Stop> stops;
 
 		State();
@@ -31,7 +34,15 @@ class SvgPainter : public Painter {
 	String       body;
 	String       defs;
 	VectorMap<String, String> image_patterns;
+	struct MaskCapture : Moveable<MaskCapture> {
+		int    depth;
+		String id;
+		String body;
+		String inherited_mask;
+	};
+	Vector<MaskCapture> mask_stack;
 	String       path;
+	Vector<String> path_parts;
 	Vector<State> stack;
 	State        state;
 	Pointf       current;
@@ -39,6 +50,7 @@ class SvgPainter : public Painter {
 	Pointf       quadratic_control;
 	Pointf       cubic_control;
 	bool         has_current;
+	bool         path_painted;
 	int          next_id;
 
 	static String Number(double x);
@@ -48,9 +60,11 @@ class SvgPainter : public Painter {
 
 	void AppendTransform(String& out) const;
 	void AppendClip(String& out) const;
+	void AppendMask(String& out) const;
 	void AppendStrokeStyle(String& out) const;
 	void AppendOpacity(String& out, const RGBA& color) const;
 	void ResetPath();
+	void PreparePath();
 	void EnsureCurrent();
 	void AppendPoint(const Pointf& p);
 	void EmitPath(const String& fill, const RGBA& color, double width = 0);
