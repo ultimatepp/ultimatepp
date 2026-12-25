@@ -500,8 +500,8 @@ void Ide::SetupFormat() {
 		
 		(ai.chatgpt_key, chatgpt_key)
 		(ai.gemini_key, gemini_key)
-		(ai.model_provider, ai_model_provider)
-		(ai.model, ai_model)
+		(ai.model_provider, ai_state.model_provider)
+		(ai.model, ai_state.model)
 		(ai.diagnostics, ai_diagnostics)
 	;
 	auto SyncAIModelList = [&] {

@@ -1397,7 +1397,6 @@ public:
 	void     SaveAIChat();
 	bool     LoadAIChat(const String& id);
 	void     AILoadList();
-	int      GetCurrentModel() const;
 	bool     AI_IDExists(const String& id);
 
 	bool                      ai_diagnostics = false;
@@ -1406,13 +1405,15 @@ public:
 	String                    chatgpt_key;
 	String                    gemini_key;
 	
-	String                    ai_model = "gpt-6-luna";
-	int                       ai_model_provider = CHATGPT;
+	struct AIState {
+		String prev_id;
+		String model = "gpt-6-luna";
+		int model_provider = CHATGPT;
+	} ai_state;
 
 	String                    ai_chat_id;
 	bool                      ai_chat_open = false;
 	String                    ai_label;
-	String                    ai_prev;
 	String                    ai_qtf;
 	VectorMap<String, String> ai_file; // the last version uploaded to LLM by GET
 

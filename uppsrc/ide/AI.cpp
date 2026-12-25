@@ -50,10 +50,6 @@ bool DocEditEnter::Key(dword key, int count)
 	return DocEdit::Key(findarg(key, K_CTRL|K_ENTER, K_ALT|K_ENTER, K_SHIFT|K_ENTER) >= 0 ? K_ENTER : key, count);
 }
 
-int Ide::GetCurrentModel() const
-{
-	return ai_model_provider;
-}
 
 bool Ide::AI_IDExists(const String& id)
 {
@@ -61,7 +57,7 @@ bool Ide::AI_IDExists(const String& id)
 		return false;
 
 	HttpRequest request;
-	if(GetCurrentModel() == GEMINI) {
+	if(ai_state.model_provider == GEMINI) {
 		if(!gemini_key.GetCount())
 			return false;
 		request.Url("https://generativelanguage.googleapis.com/v1beta/interactions/"
@@ -125,11 +121,11 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 			image_data.Add(Base64Encode(PNGEncoder().SaveString(image)));
 
 	Upp::Json request;
-	if(GetCurrentModel() == GEMINI) {
+	if(ai_state.model_provider == GEMINI) {
 		ai_http.Url("https://generativelanguage.googleapis.com/v1beta/interactions?key="
 		            + UrlEncode(gemini_key));
 
-		request("model", ai_model)
+		request("model", ai_state.model)
 		       ("system_instruction", instructions);
 
 		if(image_data.GetCount()) {
@@ -154,7 +150,7 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 		ai_http.Url("https://api.openai.com/v1/responses")
 		       .Header("Authorization", "Bearer " + chatgpt_key);
 
-		request("model", ai_model)
+		request("model", ai_state.model)
 		       ("prompt_cache_key", "experimental_query")
 		       ("instructions", instructions)
 		       ("max_output_tokens", 100000)
@@ -220,7 +216,7 @@ bool Ide::AI_Do()
 	LDUMP(ai_responseText);
 	ai_responseJson = ParseJSON(ai_responseText);
 
-	bool gemini = GetCurrentModel() == GEMINI;
+	bool gemini = ai_state.model_provider == GEMINI;
 	ai_responseId = AsString(ai_responseJson["id"]);
 	ai_working = false;
 
@@ -515,7 +511,6 @@ bool Ide::AI_DoMore(const String& instructions)
 {
 	if(AI_Do()) {
 		int q = ai_result.FindAfter("⚡GET ");
-		DDUMP(q);
 		bool stamp = false;
 		if(q < 0) {
 			stamp = true;
@@ -584,7 +579,7 @@ bool Ide::AI_DoMore(const String& instructions)
 		}
 
 		if(IsNull(ai_error))
-			ai_prev = ai_responseId;
+			ai_state.prev_id = ai_responseId;
 		return true;
 	}
 
@@ -617,7 +612,7 @@ void Ide::AIPrompt2(const String& prompt)
 {
 	SaveFile();
 	String p;
-	if(IsNull(ai_prev))
+	if(IsNull(ai_state.prev_id))
 		p << GetAIFileMap() << GetAISummaries();
 	p << prompt;
 	String n = GetPathNest(editfile);
@@ -640,7 +635,7 @@ void Ide::AIPrompt2(const String& prompt)
 
 	ai_processing_prompt = true;
 	ai_request_start_ms = msecs();
-	AI_Start(GetAIInstructions(), p, ai_prev);
+	AI_Start(GetAIInstructions(), p, ai_state.prev_id);
 	ai_prompt.SetReadOnly();
 	ai_cancel.Show();
 	ai_animation.Show();
@@ -848,7 +843,7 @@ String Ide::AIResult()
 		qtf.Remove(l, h + fix.GetCount() - l);
 		qtf.Insert(l, " [^!" + link + "^ 🔨FIX]");
 	}
-	ai_prev = ai_responseId;
+	ai_state.prev_id = ai_responseId;
 	if(patches.GetCount()) {
 		String error;
 		String apply_all_bundle;
@@ -1173,7 +1168,7 @@ void Ide::AILink(const String& link)
 		ai_qtf << "&&";
 		ai_chat_id = AsString(Uuid::Create());
 		ai_label = "Forked AI Chat";
-		ai_prev = response_id;
+		ai_state.prev_id = response_id;
 		AIAppendOutput(Null);
 		ai_prompt <<= Null;
 		SaveAIChat();
@@ -1237,7 +1232,7 @@ void Ide::SerializeAIChat(Stream& s)
 	String text;
 	if(s.IsStoring())
 		text = FastCompress(ai_qtf);
-	s % ai_prev % ai_file % text;
+	s % ai_state.prev_id % ai_file % text;
 	if(s.IsLoading())
 		ai_qtf = FastDecompress(text);
 	s.Magic();
@@ -1264,7 +1259,7 @@ void Ide::AINew()
 	SetAILabel();
 	ai_working = false;
 	ai_processing_prompt = false;
-	ai_prev = ai_qtf = Null;
+	ai_state.prev_id = ai_qtf = Null;
 	ai_file.Clear();
 	ai_chat_id = AsString(Uuid::Create());
 	AIAppendOutput(Null);
@@ -1279,7 +1274,7 @@ String AiChatFilename(const String& id)
 
 void Ide::SaveAIChat()
 {
-	if(IsNull(ai_chat_id) || IsNull(ai_prev))
+	if(IsNull(ai_chat_id) || IsNull(ai_state.prev_id))
 		return;
 	FileOut out(AiChatFilename(ai_chat_id));
 	SerializeAIChat(out);

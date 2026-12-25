@@ -16,7 +16,7 @@ void IconDes::GenerateAIImage()
 		return;
 	}
 
-	int provider = ide->GetCurrentModel();
+	int provider = ide->ai_state.model_provider;
 	if((provider == CHATGPT && ide->chatgpt_key.IsEmpty()) ||
 	   (provider == GEMINI && ide->gemini_key.IsEmpty())) {
 		Exclamation("Configure an AI API key in Setup / AI first.");

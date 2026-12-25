@@ -474,5 +474,6 @@ Image RenderSVGImage(Size sz, const char *svg, Color ink = SBlack(), RGBA backgr
 bool IsSVG(const char *svg);
 
 }
+#include "SvgPainter.h"
 
 #endif

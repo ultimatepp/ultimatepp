@@ -27,6 +27,7 @@ struct App : TopWindow {
 
 	void DoPaint0(Painter& sw);
 	void DoPaint(Painter& sw);
+	void ExportSvg();
 	void Print();
 	void Benchmark();
 	void Sync();

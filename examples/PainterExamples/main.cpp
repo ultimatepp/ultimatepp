@@ -1,4 +1,5 @@
 #include "Examples.h"
+#include <plugin/png/png.h>
 
 #define IMAGECLASS TestImg
 #define IMAGEFILE <PainterExamples/Test.iml>
@@ -54,6 +55,52 @@ void App::Print()
 		pb.GetDraw().DrawPainting(0, 0, 4000, 4000, sw);
 }
 
+void SetSvgImageHandler(SvgPainter& sw)
+{
+	sw.WhenImage = [](String& name, const Image& image) {
+		name = String("data:image/png;base64,") << Base64Encode(PNGEncoder().SaveString(image));
+	};
+}
+
+void App::ExportSvg()
+{
+	Size sz = GetSize();
+	SvgPainter sw(sz.cx, sz.cy);
+	SetSvgImageHandler(sw);
+	DoPaint(sw);
+	SelectSaveFile("SVG file\t*.svg", sw.GetResult());
+}
+
+void ExportAllSvg(Size sz)
+{
+	String dir = GetHomeDirFile("PainterExamplesSvg");
+	if(!RealizeDirectory(dir))
+		return;
+
+	Progress progress("Exporting SVG examples", Examples().GetCount());
+	for(int i = 0; i < Examples().GetCount(); i++) {
+		const Example& example = Examples()[i];
+		progress.SetText(String("Exporting ") << example.name);
+		if(progress.SetPosCanceled(i))
+			break;
+
+		SvgPainter sw(sz.cx, sz.cy);
+		SetSvgImageHandler(sw);
+		example.example(sw);
+		String filename = Format("%03d", i) << "-"
+		                << Filter(~example.name, [](int c) {
+		                	return c < 32 || c == '<' || c == '>' || c == ':' ||
+		                	       c == '"' || c == '/' || c == '\\' || c == '|' ||
+		                	       c == '?' || c == '*' ? '_' : c;
+		                })
+		                << ".svg";
+		SaveFile(AppendFileName(dir, ~filename), sw.GetResult());
+
+		if(progress.SetPosCanceled(i + 1))
+			break;
+	}
+}
+
 void App::Benchmark()
 {
 	double tm[2];
@@ -82,6 +129,10 @@ void App::Benchmark()
 
 bool App::Key(dword key, int count)
 {
+	if(key == K_F3) {
+		ExportAllSvg(GetSize());
+		return true;
+	}
 	if(key == K_ALT_M) {
 		MemoryProfileInfo();
 		return true;
@@ -204,6 +255,7 @@ App::App() {
 	                 ctrl.preclip <<= THISBACK(Sync);
 	ctrl.reset <<= THISBACK(Reset);
 	ctrl.benchmark <<= THISBACK(Benchmark);
+	ctrl.svg <<= THISBACK(ExportSvg);
 	ctrl.print <<= THISBACK(Print);
 	Reset();
 	LoadFromFile(*this);

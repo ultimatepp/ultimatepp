@@ -11,12 +11,15 @@ void Ide::AI(const String& instructions, const String& prompt, const String& pre
 void Ide::AI(const String& instructions, const String& prompt, const String& prev_id,
              const Vector<Image>& images, Progress& pi)
 {
+	AIState old_state = ai_state;
+
 	AI_Start(instructions, prompt, prev_id, images);
 	while(!AI_DoMore(instructions))
 		if(pi.StepCanceled())
 			ai_stop = true;
-}
 
+	ai_state = old_state;
+}
 struct SummaryAIDlg : WithSummaryAILayout<TopWindow> {
 	SummaryAIDlg();
 };
