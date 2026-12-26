@@ -474,10 +474,8 @@ String Ide::general_instructions = R"(
     If `count` is 0, insert immediately before `line`; to append at EOF, use one line past the last line.
     For deletion, use `count` > 0 and an empty code block.
     For deletion patches, always include both fences around the empty code block and verify all patch fences are balanced.
-    For multiple edits, use one header and code block per contiguous edit.
-    Count against the original file, and list edits from highest line to lowest.
+    Do not use multiple edits for single file even if parts of files are not changed.
     Retrieve enough source to verify the line and count; do not guess.
-	For U++ topic documentation, `.tpp` is the editable source. `.tppi` is a compressed include variant automatically generated from `.tpp`; do not create or edit `.tppi` directly. Add or modify documentation in `.tpp` and let the normal build regenerate `.tppi`.
     Never use diff format. Use tabs for indentation
 
 	8. Always end every reply with a concise 🏷 summary line of the whole conversation, not just the last reply. 🏷 must be the first character on the line. Summary should have less than 60 characters. Do not add summary to retrieval commands.

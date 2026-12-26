@@ -1,6 +1,6 @@
 #include "SvgPainter.h"
 
-// created by gpt-6-luna
+// Proudly 95% authored by gpt-6-luna; the paths are finally on the right path!
 
 namespace Upp {
 
@@ -51,7 +51,6 @@ String SvgPainter::NumberQ(double x)
 {
 	return String("\"") << Number(x) << "\"";
 }
-
 
 String SvgPainter::ColorString(const RGBA& c)
 {
@@ -119,6 +118,7 @@ void SvgPainter::AppendStrokeStyle(String& out) const
 void SvgPainter::ResetPath()
 {
 	path.Clear();
+	path_parts.Clear();
 	has_current = false;
 	path_painted = false;
 }
@@ -143,54 +143,70 @@ void SvgPainter::AppendPoint(const Pointf& p)
 
 void SvgPainter::EmitPath(const String& fill, const RGBA& color, double width)
 {
-	if(path.IsEmpty()) {
+	if(path.IsEmpty() && path_parts.IsEmpty()) {
 		ResetPath();
 		return;
 	}
 	if(fill != "none" && !path_painted)
 		CloseOp();
 
-	body << "<path d=\"" << path << "\" fill=\"" << fill << "\"";
-	if(fill != "none") {
-		if(fill.Find("url(") >= 0) {
-			if(state.opacity != 1)
-				body << " opacity=\"" << Number(state.opacity) << "\"";
+	auto Emit = [&](const String& d) {
+		if(d.IsEmpty())
+			return;
+		body << "<path d=\"" << d << "\" fill=\"" << fill << "\"";
+		if(fill != "none") {
+			if(fill.Find("url(") >= 0) {
+				if(state.opacity != 1)
+					body << " opacity=\"" << Number(state.opacity) << "\"";
+			}
+			else
+				AppendOpacity(body, color);
+		}
+		if(width > 0) {
+			body << " stroke=\"" << ColorString(color) << "\"";
+			AppendOpacity(body, color);
+			AppendStrokeStyle(body);
 		}
 		else
-			AppendOpacity(body, color);
-	}
-	if(width > 0) {
-		body << " stroke=\"" << ColorString(color) << "\"";
-		AppendOpacity(body, color);
-		AppendStrokeStyle(body);
-	}
-	else
-		body << " stroke=\"none\"";
-	if(state.evenodd)
-		body << " fill-rule=\"evenodd\"";
-	AppendTransform(body);
-	AppendClip(body);
-	AppendMask(body);
-	body << "/>";
+			body << " stroke=\"none\"";
+		if(state.evenodd)
+			body << " fill-rule=\"evenodd\"";
+		AppendTransform(body);
+		AppendClip(body);
+		AppendMask(body);
+		body << "/>";
+	};
+	for(const String& part : path_parts)
+		Emit(part);
+	if(!path.IsEmpty())
+		Emit(path);
 	path_painted = true;
 }
 
 void SvgPainter::EmitStrokePath(const String& stroke, double width)
 {
-	if(path.IsEmpty() || width <= 0) {
+	if((path.IsEmpty() && path_parts.IsEmpty()) || width <= 0) {
 		ResetPath();
 		return;
 	}
 
 	state.line_width = width;
-	body << "<path d=\"" << path << "\" fill=\"none\" stroke=\"" << stroke << "\"";
-	if(state.opacity != 1)
-		body << " opacity=\"" << Number(state.opacity) << "\"";
-	AppendStrokeStyle(body);
-	AppendTransform(body);
-	AppendClip(body);
-	AppendMask(body);
-	body << "/>";
+	auto Emit = [&](const String& d) {
+		if(d.IsEmpty())
+			return;
+		body << "<path d=\"" << d << "\" fill=\"none\" stroke=\"" << stroke << "\"";
+		if(state.opacity != 1)
+			body << " opacity=\"" << Number(state.opacity) << "\"";
+		AppendStrokeStyle(body);
+		AppendTransform(body);
+		AppendClip(body);
+		AppendMask(body);
+		body << "/>";
+	};
+	for(const String& part : path_parts)
+		Emit(part);
+	if(!path.IsEmpty())
+		Emit(path);
 	path_painted = true;
 }
 
@@ -222,9 +238,12 @@ String SvgPainter::MakeGradient(const String& attrs, const RGBA& color1,
 
 String SvgPainter::MakeImagePattern(const Image& image, const Xform2D& transsrc, dword flags)
 {
-	if(path.IsEmpty())
+	String source_path;
+	for(const String& part : path_parts)
+		source_path << part;
+	source_path << path;
+	if(source_path.IsEmpty())
 		return String();
-
 	int hstyle = flags & 3;
 	int vstyle = (flags >> 2) & 3;
 	bool finite_h = hstyle <= 1;
@@ -237,7 +256,7 @@ String SvgPainter::MakeImagePattern(const Image& image, const Xform2D& transsrc,
 		double det = transsrc.x.x * transsrc.y.y - transsrc.y.x * transsrc.x.y;
 		if(det != 0) {
 			Xform2D inv = Inverse(transsrc);
-			Rectf bounds = GetSVGPathBoundingBox(~path);
+			Rectf bounds = GetSVGPathBoundingBox(~source_path);
 			Pointf p0 = inv.Transform(Pointf(bounds.left, bounds.top));
 			Pointf p1 = inv.Transform(Pointf(bounds.right, bounds.top));
 			Pointf p2 = inv.Transform(Pointf(bounds.left, bounds.bottom));
@@ -467,6 +486,10 @@ void SvgPainter::CloseOp()
 void SvgPainter::DivOp()
 {
 	CloseOp();
+	if(!path.IsEmpty()) {
+		path_parts.Add() = pick(path);
+		path.Clear();
+	}
 	has_current = false;
 }
 
@@ -622,10 +645,20 @@ void SvgPainter::ClipOp()
 {
 	String id = String("clip") << AsString(++next_id);
 	defs << "<clipPath id=\"" << id << "\" clipPathUnits=\"userSpaceOnUse\">";
-	defs << "<path d=\"" << path << "\"";
-	AppendTransform(defs);
-	AppendClip(defs);
-	defs << "/></clipPath>";
+	auto EmitClip = [&](const String& d) {
+		if(d.IsEmpty())
+			return;
+		defs << "<path d=\"" << d << "\"";
+		AppendTransform(defs);
+		AppendClip(defs);
+		if(state.evenodd)
+			defs << " clip-rule=\"evenodd\"";
+		defs << "/>";
+	};
+	for(const String& part : path_parts)
+		EmitClip(part);
+	EmitClip(path);
+	defs << "</clipPath>";
 	state.clip = id;
 	path_painted = true;
 }
@@ -747,8 +780,211 @@ void SvgPainter::BeginMaskOp()
 	capture.depth = stack.GetCount();
 }
 
-void SvgPainter::BeginOnPathOp(double, bool)
-{}
+void SvgPainter::BeginOnPathOp(double q, bool absolute)
+{
+	if(!path.IsEmpty() || !path_parts.IsEmpty()) {
+		if((onpath_path.IsEmpty() && onpath_parts.IsEmpty()) || !path_painted) {
+			onpath_path = path;
+			onpath_parts = clone(path_parts);
+		}
+	}
+
+	String d;
+	for(const String& part : onpath_parts)
+		d << part;
+	d << onpath_path;
+	if(d.IsEmpty())
+		return;
+
+	struct Segment : Moveable<Segment> {
+		Pointf a, b;
+		double len;
+	};
+	Vector<Segment> segments;
+	double path_length = 0;
+	auto AddLine = [&](Pointf a, Pointf b) {
+		double len = Distance(a, b);
+		if(len > 1e-9) {
+			Segment& s = segments.Add();
+			s.a = a;
+			s.b = b;
+			s.len = len;
+			path_length += len;
+		}
+	};
+
+	const char *s = ~d;
+	Pointf current(0, 0), subpath_start(0, 0);
+	bool has_current = false;
+	auto SkipSpace = [&] {
+		while(*s && (isspace((byte)*s) || *s == ','))
+			s++;
+	};
+	auto ReadNumber = [&]() {
+		SkipSpace();
+		char *end;
+		double value = strtod(s, &end);
+		if(end == s) {
+			s += strlen(s);
+			return 0.0;
+		}
+		s = end;
+		return value;
+	};
+	auto ReadPoint = [&] {
+		double x = ReadNumber();
+		double y = ReadNumber();
+		return Pointf(x, y);
+	};
+	auto AddQuadratic = [&](Pointf p0, Pointf p1, Pointf p2) {
+		Pointf prev = p0;
+		for(int i = 1; i <= 24; i++) {
+			double t = i / 24.0, u = 1 - t;
+			Pointf p = u * u * p0 + 2 * u * t * p1 + t * t * p2;
+			AddLine(prev, p);
+			prev = p;
+		}
+	};
+	auto AddCubic = [&](Pointf p0, Pointf p1, Pointf p2, Pointf p3) {
+		Pointf prev = p0;
+		for(int i = 1; i <= 32; i++) {
+			double t = i / 32.0, u = 1 - t;
+			Pointf p = u * u * u * p0 + 3 * u * u * t * p1
+			         + 3 * u * t * t * p2 + t * t * t * p3;
+			AddLine(prev, p);
+			prev = p;
+		}
+	};
+
+	while(*s) {
+		SkipSpace();
+		if(!*s)
+			break;
+		char cmd = *s++;
+		switch(cmd) {
+		case 'M':
+			current = ReadPoint();
+			subpath_start = current;
+			has_current = true;
+			break;
+		case 'L': {
+			Pointf p = ReadPoint();
+			if(has_current)
+				AddLine(current, p);
+			current = p;
+			break;
+		}
+		case 'Q': {
+			Pointf c = ReadPoint();
+			Pointf p = ReadPoint();
+			if(has_current)
+				AddQuadratic(current, c, p);
+			current = p;
+			break;
+		}
+		case 'C': {
+			Pointf c1 = ReadPoint();
+			Pointf c2 = ReadPoint();
+			Pointf p = ReadPoint();
+			if(has_current)
+				AddCubic(current, c1, c2, p);
+			current = p;
+			break;
+		}
+		case 'A': {
+			double rx = fabs(ReadNumber());
+			double ry = fabs(ReadNumber());
+			double rotation = ReadNumber() * M_PI / 180;
+			bool large = ReadNumber() != 0;
+			bool sweep = ReadNumber() != 0;
+			Pointf end = ReadPoint();
+			if(!has_current || rx == 0 || ry == 0) {
+				if(has_current)
+					AddLine(current, end);
+				current = end;
+				break;
+			}
+
+			double cp = cos(rotation), sp = sin(rotation);
+			double dx = (current.x - end.x) / 2;
+			double dy = (current.y - end.y) / 2;
+			double xp = cp * dx + sp * dy;
+			double yp = -sp * dx + cp * dy;
+			double scale = xp * xp / (rx * rx) + yp * yp / (ry * ry);
+			if(scale > 1) {
+				scale = sqrt(scale);
+				rx *= scale;
+				ry *= scale;
+			}
+			double den = rx * rx * yp * yp + ry * ry * xp * xp;
+			double num = max(0.0, rx * rx * ry * ry - den);
+			double factor = den == 0 ? 0 : sqrt(num / den);
+			if(large == sweep)
+				factor = -factor;
+			double cxp = factor * rx * yp / ry;
+			double cyp = -factor * ry * xp / rx;
+			Pointf center(cp * cxp - sp * cyp + (current.x + end.x) / 2,
+			              sp * cxp + cp * cyp + (current.y + end.y) / 2);
+			Pointf u((xp - cxp) / rx, (yp - cyp) / ry);
+			Pointf v((-xp - cxp) / rx, (-yp - cyp) / ry);
+			double a0 = atan2(u.y, u.x);
+			double da = atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y);
+			if(!sweep && da > 0)
+				da -= 2 * M_PI;
+			if(sweep && da < 0)
+				da += 2 * M_PI;
+			Pointf prev = current;
+			int count = max(4, (int)ceil(fabs(da) * 8));
+			for(int i = 1; i <= count; i++) {
+				double a = a0 + da * i / count;
+				Pointf p(center.x + cp * rx * cos(a) - sp * ry * sin(a),
+				         center.y + sp * rx * cos(a) + cp * ry * sin(a));
+				AddLine(prev, p);
+				prev = p;
+			}
+			current = end;
+			break;
+		}
+		case 'Z':
+			if(has_current) {
+				AddLine(current, subpath_start);
+				current = subpath_start;
+			}
+			break;
+		default:
+			s += strlen(s);
+			break;
+		}
+	}
+
+	if(segments.IsEmpty() || path_length <= 0)
+		return;
+
+	double distance = absolute ? q : q * path_length;
+	int index = 0;
+	double t = 0;
+	if(distance < 0)
+		t = distance / segments[0].len;
+	else
+		for(; index < segments.GetCount(); index++) {
+			const Segment& seg = segments[index];
+			if(distance <= seg.len || index == segments.GetCount() - 1) {
+				t = distance / seg.len;
+				break;
+			}
+			distance -= seg.len;
+		}
+
+	const Segment& seg = segments[index];
+	Pointf pos = seg.a + (seg.b - seg.a) * t;
+	Pointf tangent = seg.b - seg.a;
+
+	Xform2D original = state.transform;
+	BeginOp();
+	state.transform = Xform2D::Rotation(Bearing(tangent))
+	                * Xform2D::Translation(pos.x, pos.y) * original;
+	ResetPath();
+}
 
 String SvgPainter::GetResult() const
 {

@@ -43,6 +43,8 @@ class SvgPainter : public Painter {
 	Vector<MaskCapture> mask_stack;
 	String       path;
 	Vector<String> path_parts;
+	String       onpath_path;
+	Vector<String> onpath_parts;
 	Vector<State> stack;
 	State        state;
 	Pointf       current;
