@@ -11,5 +11,6 @@ library(WIN32) ole32;
 file
 	wic.h,
 	wicifd.h,
-	wicupp.cpp;
+	wicupp.cpp,
+	src.tpp;
 
