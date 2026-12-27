@@ -1140,3 +1140,20 @@ LAYOUT(SummaryAILayout, 620, 692)
 	ITEM(Upp::Option, resume, SetLabel(t_("Resume partial summaries")).LeftPosZ(224, 240).TopPosZ(664, 16))
 END_LAYOUT
 
+LAYOUT(AIResourcesLayout, 660, 96)
+	ITEM(Upp::Label, dv___0, SetLabel(t_("Global resources")).LeftPosZ(4, 100).TopPosZ(8, 19))
+	ITEM(Upp::EditString, global, LeftPosZ(132, 308).TopPosZ(8, 19))
+	ITEM(Upp::Button, select_global, LeftPosZ(444, 20).TopPosZ(8, 20))
+	ITEM(Upp::Button, update_summary_global, SetLabel(t_("Add summary..")).LeftPosZ(468, 88).TopPosZ(8, 20))
+	ITEM(Upp::Button, redo_summary_global, SetLabel(t_("Redo summary..")).LeftPosZ(564, 88).TopPosZ(8, 20))
+	ITEM(Upp::Label, dv___5, SetLabel(t_("Main package resources")).LeftPosZ(4, 128).TopPosZ(32, 19))
+	ITEM(Upp::EditString, workspace, LeftPosZ(132, 308).TopPosZ(32, 19))
+	ITEM(Upp::Button, select_workspace, LeftPosZ(444, 20).TopPosZ(32, 20))
+	ITEM(Upp::Button, update_summary_workspace, SetLabel(t_("Add summary..")).LeftPosZ(468, 88).TopPosZ(32, 20))
+	ITEM(Upp::Button, redo_summary_workspace, SetLabel(t_("Redo summary..")).LeftPosZ(564, 88).TopPosZ(32, 20))
+	ITEM(Upp::Button, update_summary_dir, SetLabel(t_("Add summary for directory..")).LeftPosZ(4, 156).TopPosZ(64, 24))
+	ITEM(Upp::Button, redo_summary_dir, SetLabel(t_("Redo summary for directory..")).LeftPosZ(164, 164).TopPosZ(64, 24))
+	ITEM(Upp::Button, ok, SetLabel(t_("OK")).LeftPosZ(520, 64).TopPosZ(64, 24))
+	ITEM(Upp::Button, cancel, SetLabel(t_("Cancel")).LeftPosZ(588, 64).TopPosZ(64, 24))
+END_LAYOUT
+

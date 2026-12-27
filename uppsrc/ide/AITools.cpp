@@ -204,7 +204,8 @@ void Ide::AISummary()
 						break;
 					if(ai_result.GetCount())
 						summary << hdr << ": " << ai_result << "\n";
-					int total_tokens = ai_input_tokens + ai_cached_tokens + ai_output_tokens + ai_thought_tokens;
+					int total_tokens = ai_state.ai_input_tokens + ai_state.ai_cached_tokens +
+					                   ai_state.ai_output_tokens + ai_state.ai_thought_tokens;
 					AILog(String() << "context tokens: " << total_tokens);
 					if(total_tokens < 700000)
 						prev_id = ai_responseId; // just continue, should improve caching
@@ -229,14 +230,81 @@ void Ide::AISummary()
 	AINew();
 }
 
-void Ide::AIResourceSummary()
+String Ide::GetAIGlobalResourceDir() const
 {
-	String directory = SelectDirectory();
-	if(directory.GetCount())
-		AIResourceSummary(directory);
+	String path = LoadFile(ConfigFile("ai_global_resource_dir.txt"));
+	return path.GetCount() ? NormalizePath(path) : Null;
 }
 
-void Ide::AIResourceSummary(const String& directory)
+void Ide::AIResources()
+{
+	WithAIResourcesLayout<TopWindow> dlg;
+	CtrlLayoutOKCancel(dlg, "AI resource directories");
+	dlg.global <<= GetAIGlobalResourceDir();
+	dlg.workspace <<= ai_workspace_resource_dir;
+
+	auto SavePaths = [this, &dlg] {
+		String global = ~dlg.global;
+		if(global.GetCount())
+			global = NormalizePath(global);
+		String config = ConfigFile("ai_global_resource_dir.txt");
+		RealizePath(config);
+		if(!Upp::SaveFile(config, global)) {
+			Exclamation("Failed to save the global AI resource directory.");
+			return false;
+		}
+
+		String workspace = ~dlg.workspace;
+		ai_workspace_resource_dir = workspace.GetCount() ? NormalizePath(workspace) : Null;
+		SaveWorkspace();
+		return true;
+	};
+
+	dlg.select_global.SetImage(CtrlImg::Dir());
+	dlg.select_workspace.SetImage(CtrlImg::Dir());
+
+	dlg.select_global << [&dlg] {
+		String path = SelectDirectory();
+		if(path.GetCount())
+			dlg.global <<= NormalizePath(path);
+	};
+
+	dlg.select_workspace << [&dlg] {
+		String path = SelectDirectory();
+		if(path.GetCount())
+			dlg.workspace <<= NormalizePath(path);
+	};
+
+	dlg.update_summary_global << [this, &dlg, SavePaths] {
+		if(SavePaths())
+			AIResourceSummary(~dlg.global, true);
+	};
+	dlg.redo_summary_global << [this, &dlg, SavePaths] {
+		if(SavePaths())
+			AIResourceSummary(~dlg.global, false);
+	};
+	dlg.update_summary_workspace << [this, &dlg, SavePaths] {
+		if(SavePaths())
+			AIResourceSummary(~dlg.workspace, true);
+	};
+	dlg.redo_summary_workspace << [this, &dlg, SavePaths] {
+		if(SavePaths())
+			AIResourceSummary(~dlg.workspace, false);
+	};
+
+	auto SummarizeSelected = [this](bool resume) {
+		String path = SelectDirectory();
+		if(path.GetCount())
+			AIResourceSummary(path, resume);
+	};
+	dlg.update_summary_dir << [=] { SummarizeSelected(true); };
+	dlg.redo_summary_dir << [=] { SummarizeSelected(false); };
+
+	if(dlg.ExecuteOK())
+		SavePaths();
+}
+
+void Ide::AIResourceSummary(const String& directory, bool resume)
 {
 	String root = NormalizePath(directory);
 	if(!DirectoryExists(root)) {
@@ -245,9 +313,36 @@ void Ide::AIResourceSummary(const String& directory)
 	}
 
 	String output = AppendFileName(root, "resource-summary.ai.txt");
-	if(FileExists(output) &&
+	if(FileExists(output) && !resume &&
 	   !PromptYesNo("Overwrite existing resource summary?"))
 		return;
+
+	String summary;
+	Index<String> known_file_sets;
+	auto FileSetKey = [](const String& files) {
+		Vector<String> names = Split(files, ", ", false);
+		Sort(names);
+		return Join(names, "\n");
+	};
+
+	if(resume) {
+		String existing = LoadFile(output);
+		if(!IsNull(existing)) {
+			summary = existing;
+			StringStream input(existing);
+			while(!input.IsEof()) {
+				String line = input.GetLine();
+				int q = line.Find(": ");
+				if(q >= 0) {
+					String files = TrimBoth(line.Mid(0, q));
+					if(files.GetCount())
+						known_file_sets.FindAdd(FileSetKey(files));
+				}
+			}
+			if(summary.GetCount() && summary[summary.GetCount() - 1] != '\n')
+				summary << '\n';
+		}
+	}
 
 	VectorMap<String, Vector<Tuple<String, int64>>> folder_files;
 
@@ -272,15 +367,22 @@ void Ide::AIResourceSummary(const String& directory)
 		"Return only one concise description of the files as a group, no more than "
 		"250 characters. Do not repeat the file names or use Markdown.";
 
-	String summary;
 	String prev_id, base_id;
 	Progress pi("Resource summary");
 
 	for(const auto& fs : ~folder_files) {
 		const Vector<Tuple<String, int64>>& relpaths = fs.value;
 
+		Vector<String> file_names;
+		for(const auto& f : relpaths)
+			file_names.Add("//" + f.a);
+		Sort(file_names);
+
+		String list = Join(file_names, ", ");
+		if(resume && known_file_sets.Find(Join(file_names, "\n")) >= 0)
+			continue;
+
 		String prompt = "Describe these related files together:\n";
-		String list;
 		for(const auto& f : relpaths) {
 			String relpath = f.a;
 			int64 size = f.b;
@@ -291,7 +393,6 @@ void Ide::AIResourceSummary(const String& directory)
 					prompt << content << "\n";
 				}
 			}
-			MergeWith(list, ", ", "//" + relpath);
 		}
 		prompt << "\nSummarize the purpose and role of this group in a single brief phrase.";
 
@@ -306,8 +407,8 @@ void Ide::AIResourceSummary(const String& directory)
 			base_id = ai_responseId;
 		prev_id = ai_responseId;
 
-		int total_tokens = ai_input_tokens + ai_cached_tokens +
-		                   ai_output_tokens + ai_thought_tokens;
+		int total_tokens = ai_state.ai_input_tokens + ai_state.ai_cached_tokens +
+		                   ai_state.ai_output_tokens + ai_state.ai_thought_tokens;
 		if(total_tokens >= 700000)
 			prev_id = base_id;
 

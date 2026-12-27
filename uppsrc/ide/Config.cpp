@@ -4,7 +4,7 @@
 
 void Ide::SerializeWorkspace(Stream& s) {
 	int i;
-	int version = 27;
+	int version = 28;
 	s / version;
 	s.Magic(0x12354);
 	if(s.IsStoring()) {
@@ -144,8 +144,12 @@ void Ide::SerializeWorkspace(Stream& s) {
 	}
 	if(version >= 26)
 		s % ai_chat_open;
+	if(version >= 28)
+		s % ai_workspace_resource_dir;
+	else
+	if(s.IsLoading())
+		ai_workspace_resource_dir.Clear();
 }
-
 void Ide::SerializeLastMain(Stream& s)
 {
 	s % main;
