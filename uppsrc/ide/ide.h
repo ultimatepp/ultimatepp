@@ -1384,11 +1384,12 @@ public:
 	String   GetAISummaries();
 	String   GetAIProjectInstructions() const;
 	String   GetAIPreferencesPath() const;
+	String   GetAIGlobalResourceDir() const;
 	String   GetAIInstructions() const;
 	void     AIPreferences();
 	void     AISummary();
-	void     AIResourceSummary();
-	void     AIResourceSummary(const String& directory);
+	void     AIResources();
+	void     AIResourceSummary(const String& directory, bool resume = false);
 	void     SerializeAIChat(Stream& s);
 	void     SerializeAI(Stream& s);
 	void     AINew();
@@ -1404,11 +1405,16 @@ public:
 	bool                      ai_fix_errors_shown = false;
 	String                    chatgpt_key;
 	String                    gemini_key;
-	
+	String                    ai_workspace_resource_dir;
+
 	struct AIState {
 		String prev_id;
 		String model = "gpt-6-luna";
 		int model_provider = CHATGPT;
+		int ai_input_tokens = 0;
+		int ai_cached_tokens = 0;
+		int ai_output_tokens = 0;
+		int ai_thought_tokens = 0;
 	} ai_state;
 
 	String                    ai_chat_id;
@@ -1435,10 +1441,7 @@ public:
 	String      ai_responseId;
 	String      ai_error;
 	String      ai_result;
-	int         ai_input_tokens = 0;
-	int         ai_cached_tokens = 0;
-	int         ai_output_tokens = 0;
-	int         ai_thought_tokens = 0;
+
 	int64       ai_total_chatgpt_cached = 0;
 	int64       ai_total_chatgpt_input = 0;
 	int64       ai_total_chatgpt_output = 0;

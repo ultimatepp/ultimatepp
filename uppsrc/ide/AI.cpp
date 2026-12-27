@@ -21,6 +21,16 @@ String ResolveAIFilePath(const String& path)
 
 String ProcessPackageInstructions(const String& path, Event<String> resource)
 {
+	if(resource) {
+		if(Ide *ide = TheIde()) {
+			String global = ide->GetAIGlobalResourceDir();
+			if(DirectoryExists(global))
+				resource(NormalizePath(global));
+			if(DirectoryExists(ide->ai_workspace_resource_dir))
+				resource(NormalizePath(ide->ai_workspace_resource_dir));
+		}
+	}
+
 	String text = LoadFile(path);
 	if(IsNull(text))
 		return Null;
@@ -110,7 +120,8 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 	DDUMP(CheckUtf8(prompt));
 #endif
 
-	ai_input_tokens = ai_cached_tokens = ai_output_tokens = ai_thought_tokens = 0;
+	ai_state.ai_input_tokens = ai_state.ai_cached_tokens =
+		ai_state.ai_output_tokens = ai_state.ai_thought_tokens = 0;
 
 	ai_http.NewRequest();
 	ai_http.Timeout(0);
@@ -270,28 +281,28 @@ bool Ide::AI_Do()
 			return IsNumber(v) ? (int)v : 0;
 		};
 		if(gemini) {
-			ai_cached_tokens = Get(usage["total_cached_tokens"]);
-			ai_input_tokens += max(0, Get(usage["total_input_tokens"]) - ai_cached_tokens);
-			ai_output_tokens += Get(usage["total_output_tokens"]);
-			ai_thought_tokens += Get(usage["total_thought_tokens"]);
+			ai_state.ai_cached_tokens = Get(usage["total_cached_tokens"]);
+			ai_state.ai_input_tokens += max(0, Get(usage["total_input_tokens"]) - ai_state.ai_cached_tokens);
+			ai_state.ai_output_tokens += Get(usage["total_output_tokens"]);
+			ai_state.ai_thought_tokens += Get(usage["total_thought_tokens"]);
 
-			ai_total_gemini_cached += ai_cached_tokens;
-			ai_total_gemini_input += ai_input_tokens;
-			ai_total_gemini_output += ai_output_tokens;
-			ai_total_gemini_reasoning += ai_thought_tokens;
+			ai_total_gemini_cached += ai_state.ai_cached_tokens;
+			ai_total_gemini_input += ai_state.ai_input_tokens;
+			ai_total_gemini_output += ai_state.ai_output_tokens;
+			ai_total_gemini_reasoning += ai_state.ai_thought_tokens;
 		}
 		else {
 			Value inputDetails = usage["input_tokens_details"];
 			Value outputDetails = usage["output_tokens_details"];
-			ai_cached_tokens = Get(inputDetails["cached_tokens"]);
-			ai_input_tokens += Get(usage["input_tokens"]) - ai_cached_tokens;
-			ai_thought_tokens = Get(outputDetails["reasoning_tokens"]);
-			ai_output_tokens += max(0, Get(usage["output_tokens"]) - ai_thought_tokens);
+			ai_state.ai_cached_tokens = Get(inputDetails["cached_tokens"]);
+			ai_state.ai_input_tokens += Get(usage["input_tokens"]) - ai_state.ai_cached_tokens;
+			ai_state.ai_thought_tokens = Get(outputDetails["reasoning_tokens"]);
+			ai_state.ai_output_tokens += max(0, Get(usage["output_tokens"]) - ai_state.ai_thought_tokens);
 
-			ai_total_chatgpt_cached += ai_cached_tokens;
-			ai_total_chatgpt_input += ai_input_tokens;
-			ai_total_chatgpt_output += ai_output_tokens;
-			ai_total_chatgpt_reasoning += ai_thought_tokens;
+			ai_total_chatgpt_cached += ai_state.ai_cached_tokens;
+			ai_total_chatgpt_input += ai_state.ai_input_tokens;
+			ai_total_chatgpt_output += ai_state.ai_output_tokens;
+			ai_total_chatgpt_reasoning += ai_state.ai_thought_tokens;
 		}
 	}
 
@@ -530,17 +541,29 @@ bool Ide::AI_DoMore(const String& instructions)
 				int slash = path.Find('/');
 				if(slash > 0) {
 					String alias = path.Mid(0, slash);
-					const Workspace& workspace = GetIdeWorkspace();
-					for(int i = 0; i < workspace.GetCount(); i++)
-						for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" }) {
-							String instruction_file = SourcePath(workspace[i], name);
-							ProcessPackageInstructions(instruction_file, [&](String dir) {
-								if(DirectoryExists(dir) && GetFileName(dir) == alias) {
-									resource_alias = true;
-									resource_dir = dir;
-								}
-							});
-						}
+					String global_dir = GetAIGlobalResourceDir();
+					if(DirectoryExists(global_dir) && GetFileName(global_dir) == alias) {
+						resource_alias = true;
+						resource_dir = global_dir;
+					}
+					if(!resource_alias && DirectoryExists(ai_workspace_resource_dir) &&
+					   GetFileName(ai_workspace_resource_dir) == alias) {
+						resource_alias = true;
+						resource_dir = ai_workspace_resource_dir;
+					}
+					if(!resource_alias) {
+						const Workspace& workspace = GetIdeWorkspace();
+						for(int i = 0; i < workspace.GetCount(); i++)
+							for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" }) {
+								String instruction_file = SourcePath(workspace[i], name);
+								ProcessPackageInstructions(instruction_file, [&](String dir) {
+									if(!resource_alias && DirectoryExists(dir) && GetFileName(dir) == alias) {
+										resource_alias = true;
+										resource_dir = dir;
+									}
+								});
+							}
+					}
 				}
 				if(resource_alias) {
 					String relative = path.Mid(slash + 1);
@@ -901,18 +924,19 @@ String Ide::AIResult()
 	}
 	if(preferences.GetCount())
 		qtf << "[1@b `[Programming preferences file updated`]&]";
-	if(ai_output_tokens + ai_cached_tokens + ai_input_tokens + ai_thought_tokens) {
+	if(ai_state.ai_output_tokens + ai_state.ai_cached_tokens +
+	   ai_state.ai_input_tokens + ai_state.ai_thought_tokens) {
 		auto Fmt = [&](int n) -> String {
 			return n > 9999 ? String() << (n >> 10) << "K"
-		                    : String() << n;
+			                : String() << n;
 		};
 		qtf << "[:." << reply_id << ": "
 		    << "[1 " << Format("%.1f", (msecs() - ai_request_start_ms) / 1000.0)
-		    << "s, Tokens [@g cached: " << Fmt(ai_cached_tokens) << "]"
-		    << ", in: " << Fmt(ai_input_tokens)
-		    << ", [@r out: " << Fmt(ai_output_tokens) << "]";
-		if(ai_thought_tokens)
-		    qtf << ", [@B thought: " << Fmt(ai_thought_tokens) << "]";
+		    << "s, Tokens [@g cached: " << Fmt(ai_state.ai_cached_tokens) << "]"
+		    << ", in: " << Fmt(ai_state.ai_input_tokens)
+		    << ", [@r out: " << Fmt(ai_state.ai_output_tokens) << "]";
+		if(ai_state.ai_thought_tokens)
+		    qtf << ", [@B thought: " << Fmt(ai_state.ai_thought_tokens) << "]";
 		qtf << "     [^+" << reply_id << "^ `[copy reply`]]"
 		    << "   [^f" << ai_responseId << "^ `[fork`]]"
 		    << "]&&";
