@@ -136,7 +136,7 @@ bool BMPRaster::Create()
 			if(stream.IsEof())
 				return false;
 			if(c) {
-				c = min(c, size.cx - c);
+				c = min(c, size.cx - x);
 				int q = stream.Get();
 				if(q < 0)
 					return false;
