@@ -146,6 +146,12 @@
 #ifdef LDUMP
 #undef LDUMP
 #endif
+#ifdef METHOD_NAME
+#undef METHOD_NAME
+#endif
+#ifdef LDUMP
+#undef LDUMP
+#endif
 #undef BLITZ_INDEX__
 
 #define BLITZ_INDEX__ F24
@@ -162,6 +168,12 @@
 
 #define BLITZ_INDEX__ F27
 #include "uppsrc/ide/Builders/SBOM.cpp"
+#ifdef LDUMP
+#undef LDUMP
+#endif
+#ifdef LDUMP
+#undef LDUMP
+#endif
 #ifdef LDUMP
 #undef LDUMP
 #endif
@@ -643,6 +655,12 @@
 #ifdef FN
 #undef FN
 #endif
+#ifdef LTIMING
+#undef LTIMING
+#endif
+#ifdef FN
+#undef FN
+#endif
 #undef BLITZ_INDEX__
 
 #define BLITZ_INDEX__ F101
@@ -769,6 +787,21 @@
 
 #define BLITZ_INDEX__ F121
 #include "uppsrc/Core/Path.cpp"
+#ifdef Ptr
+#undef Ptr
+#endif
+#ifdef byte
+#undef byte
+#endif
+#ifdef CY
+#undef CY
+#endif
+#ifdef DIR_MIN
+#undef DIR_MIN
+#endif
+#ifdef DIR_MIN
+#undef DIR_MIN
+#endif
 #ifdef Ptr
 #undef Ptr
 #endif
@@ -932,6 +965,12 @@
 
 #define BLITZ_INDEX__ F137
 #include "uppsrc/Core/LocalProcess.cpp"
+#ifdef LLOG
+#undef LLOG
+#endif
+#ifdef SIGDEF
+#undef SIGDEF
+#endif
 #ifdef LLOG
 #undef LLOG
 #endif
@@ -1319,6 +1358,9 @@
 
 #define BLITZ_INDEX__ F170
 #include "uppsrc/Core/Dli.cpp"
+#ifdef LLOG
+#undef LLOG
+#endif
 #ifdef LLOG
 #undef LLOG
 #endif
