@@ -788,7 +788,10 @@ Ide::Ide()
 	ai_pane << ai_splitter.SizePos();
 	ai_output.Margins(DPI(2));
 	ai_prompt.NoProcessEnter();
-	ai_prompt.WhenEnter = [this] { AIPrompt(); };
+	ai_prompt.WhenEnter = [this] {
+		if(!ai_processing_prompt)
+			AIPrompt();
+	};
 	ai_output.WhenLink = [this](const String& link) {
 		AILink(link);
 	};

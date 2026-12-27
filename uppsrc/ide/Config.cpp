@@ -435,7 +435,7 @@ void Ide::Serialize(Stream& s)
 	if(version >= 41)
 		s % ai_diagnostics;
 	if(version >= 42)
-		s % ai_model % ai_model_provider;
+		s % ai_state.model % ai_state.model_provider;
 #ifdef PLATFORM_WIN32
 	if(s.IsLoading() && HostConsole == "/usr/bin/xterm -e")
 		HostConsole = "powershell.exe";

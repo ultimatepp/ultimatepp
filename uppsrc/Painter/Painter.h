@@ -467,11 +467,13 @@ void  GetSVGDimensions(const char *svg, Sizef& sz, Rectf& viewbox);
 Rectf GetSVGBoundingBox(const char *svg);
 Rectf GetSVGPathBoundingBox(const char *path);
 
-Image RenderSVGImage(Size sz, const char *svg, Event<String, String&> resloader, Color ink = SBlack());
-Image RenderSVGImage(Size sz, const char *svg, Color ink = SBlack());
+Image RenderSVGImage(Size sz, const char *svg, Event<String, String&> resloader,
+                     Color ink = SBlack(), RGBA background = White());
+Image RenderSVGImage(Size sz, const char *svg, Color ink = SBlack(), RGBA background = White());
 
 bool IsSVG(const char *svg);
 
 }
+#include "SvgPainter.h"
 
 #endif

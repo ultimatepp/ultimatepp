@@ -40,6 +40,8 @@ file
 	SvgBounds.cpp,
 	SvgStyle.cpp,
 	SvgParser.cpp,
+	SvgPainter.h,
+	SvgPainter.cpp,
 	srcimp.tpp,
 	Info readonly separator,
 	Copying,

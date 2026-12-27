@@ -250,6 +250,8 @@ enum {
 	FINDALLFOLDERS = 2,
 };
 
+void           FindAllPaths(const String& dir, Event<const String&> process,
+                            const char *patterns = "*", dword opt = FINDALLFILES);
 Vector<String> FindAllPaths(const String& dir, const char *patterns = "*", dword opt = FINDALLFILES);
 
 class FileSystemInfo {

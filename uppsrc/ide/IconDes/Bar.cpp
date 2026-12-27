@@ -1,4 +1,6 @@
 #include "IconDes.h"
+#include <ide/ide.h>
+#include <Painter/Painter.h>
 
 #define KEYNAMESPACE IconDesKeys
 #define KEYGROUPNAME "Icon designer"
@@ -189,6 +191,7 @@ void IconDes::DrawBar(Bar& bar)
 	   .Check(tool == &IconDes::HotSpotTool);
 	bar.Add(AK_TEXT, IconDesImg::Text(), THISBACK(Text))
 	   .Check(textdlg.IsOpen());
+	bar.Add("Generate image with AI...", IdeImg::AI(), [this] { GenerateAIImage(); });
 	bar.Separator();
 	bar.Add("Antialiased", IconDesImg::aa(),
 	        [this] { antialiased = !antialiased; Refresh(); SetBar(); })

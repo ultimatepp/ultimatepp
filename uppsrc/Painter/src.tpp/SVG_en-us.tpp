@@ -39,18 +39,21 @@ oundingBox]([@(0.0.255) const]_[@(0.0.255) char]_`*[*@3 path])&]
 element format.&]
 [s4;%% &]
 [s1; &]
-[s2;:Upp`:`:RenderSVGImage`(Size`,const char`*`,Event`,Color`): Image 
+[s2;:Upp`:`:RenderSVGImage`(Size`,const char`*`,Event`,Color`,RGBA`): Image 
 [* RenderSVGImage](Size [*@3 sz], [@(0.0.255) const] [@(0.0.255) char] 
 [@(0.0.255) `*][*@3 svg], Event<String, String[@(0.0.255) `&]> [*@3 resloader], 
-Color ink [@(0.0.255) `=] [*@3 SBlack]())&]
-[s2;:Upp`:`:RenderSVGImage`(Size`,const char`*`,Color`): Image [* RenderSVGImage](Size 
-[*@3 sz], [@(0.0.255) const] [@(0.0.255) char] [@(0.0.255) `*][*@3 svg], 
-Color [*@3 ink ][@(0.0.255) `=] [*@3 SBlack]())&]
+Color [*@3 ink] [@(0.0.255) `=] SBlack(), RGBA [*@3 background] [@(0.0.255) `=] 
+White())&]
+[s2;:Upp`:`:RenderSVGImage`(Size`,const char`*`,Color`,RGBA`): Image 
+[* RenderSVGImage](Size [*@3 sz], [@(0.0.255) const] [@(0.0.255) char] 
+[@(0.0.255) `*][*@3 svg], Color [*@3 ink] [@(0.0.255) `=] SBlack(), RGBA 
+[*@3 background] [@(0.0.255) `=] White())&]
 [s3; [%% Renders SVG into Image. This function basically ignores dimensions 
 specified in SVG and uses computed bounding box. It is then scaled 
 into ][%%*@3 sz][%%  at maximum size preserving aspect ratio. Use 
 ][%%*@3 resloader][%%  to provide resources like images. ][*@3 ink] 
-is used for SVG currentColor.&]
+is used for SVG currentColor. [*@3 background] sets the background 
+of image (set it to RGBAZero for transparent background).&]
 [s4;%% &]
 [s1; &]
 [s2;:Upp`:`:IsSVG`(const char`*`): [@(0.0.255) bool]_[* IsSVG]([@(0.0.255) const]_[@(0.0.255) c

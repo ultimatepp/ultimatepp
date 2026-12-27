@@ -1,0 +1,204 @@
+//AESEncryption/AESEncryption.upp, //AESEncryption/main.cpp: Console demonstration of password-based AES-256-GCM encryption and decryption, with logging and a roundtrip integrity check.
+//AK/AK.h, //AK/ak.icpp, //AK/AK.key, //AK/ak.t, //AK/AK.upp, //AK/Group1.key, //AK/main.cpp, //AK/setup.cpp, //AK/Setup.key: U++ GUI demo of redefinable, persistent keyboard shortcuts with menus and English/Czech localization.
+//AnimateCtrlGeometry/AnimateCtrlGeometry.upp, //AnimateCtrlGeometry/main.cpp: U++ GUI demo animating controls from a shared starting position into a grid, with a reset button to replay the animation.
+//AnimatedClip/AnimatedClip.brc, //AnimatedClip/AnimatedClip.h, //AnimatedClip/AnimatedClip.lay, //AnimatedClip/AnimatedClip.upp, //AnimatedClip/arkearth_e0.gif, //AnimatedClip/arrtan_e0.gif, //AnimatedClip/Credits.txt, //AnimatedClip/main.cpp: U++ RasterPlayer demo for browsing and controlling animated GIF/TIFF files, with playback, frame navigation, page counts, and optional multithreading.
+//Animation/Animation.upp, //Animation/Chameleon.iml, //Animation/Chameleon.lay, //Animation/main.cpp: U++ Chameleon skinning demo with a custom button style that draws a ripple-like animation when pressed.
+//ArrayCtrl/ArrayCtrl.upp, //ArrayCtrl/dlg.lay, //ArrayCtrl/main.cpp: U++ GUI example demonstrating ArrayCtrl columns, indexed and converted values, inline editing, custom display, attached controls, and row numbering.
+//ArrayCtrlCreateCtrl/ArrayCtrlCreateCtrl.upp, //ArrayCtrlCreateCtrl/main.cpp: U++ GUI demo using ArrayCtrl’s CreateCtrl to embed editable text fields and option buttons in each row.
+//ArrayCtrlCtrls/ArrayCtrlCtrls.upp, //ArrayCtrlCtrls/main.cpp: U++ ArrayCtrl demo showing typed, factory-created, and row-dependent widgets in columns, with controls retrieved and selectively disabled.
+//ArrayCtrlDnD/ArrayCtrlDnD.upp, //ArrayCtrlDnD/main.cpp: U++ GUI demo of ArrayCtrl drag-and-drop, supporting text drops, row moves and insertion, and conversion of selected values to Roman numerals.
+//ArrayCtrlEdits/ArrayCtrlEdits.lay, //ArrayCtrlEdits/ArrayCtrlEdits.upp, //ArrayCtrlEdits/main.cpp: U++ ArrayCtrl demo embedding editable widgets and attached controls, with a computed squared-value column and a range-limited numeric editor.
+//ArrayCtrlScrollSync/ArrayCtrlScrollSync.upp, //ArrayCtrlScrollSync/main.cpp: U++ GUI demo synchronizing scrolling and cursor selection between a multiline LineEdit and an ArrayCtrl line index.
+//ArrayCtrlSetCtrl/ArrayCtrlSetCtrl.upp, //ArrayCtrlSetCtrl/main.cpp: U++ GUI demo embedding non-owned Option controls in ArrayCtrl rows and managing their focus and enabled state.
+//ArrayCtrlSorting/ArrayCtrlSorting.upp, //ArrayCtrlSorting/main.cpp: U++ ArrayCtrl demo comparing standard, custom-value, and row-based column sorting, including a default sort column.
+//ArrayCtrlSpanWideCells/ArrayCtrlSpanWideCells.upp, //ArrayCtrlSpanWideCells/main.cpp: U++ ArrayCtrl demo showing how SpanWideCells lets long cell text extend across empty neighboring columns.
+//ArrayHideShowColumnMenu/ArrayHideShowColumnMenu.lay, //ArrayHideShowColumnMenu/ArrayHideShowColumnMenu.upp, //ArrayHideShowColumnMenu/main.cpp: U++ ArrayCtrl demo with a context-menu toggle for showing or hiding columns and persistent window and column settings.
+//AsyncWebSocket/AsyncWebSocket.cpp, //AsyncWebSocket/AsyncWebSocket.upp, //AsyncWebSocket/Client.cpp: U++ Core demo of a nonblocking WebSocket server that handles numeric requests alongside threaded client emulation.
+//AsyncWork/AsyncWork.cpp, //AsyncWork/AsyncWork.upp: U++ Core demo of future-like AsyncWork jobs, showing result retrieval, exception propagation, and cancellation.
+//AttrText/AttrText.upp, //AttrText/main.cpp: U++ GUI demo using AttrText to style dropdown entries with bold text, color, an icon, and centered alignment.
+//BasicAlgo/BasicAlgo.cpp, //BasicAlgo/BasicAlgo.upp: U++ Core console examples of basic algorithms, including min/max, clamping, lookup, counting, aggregation, and binary search.
+//brc/bin.brc, //brc/bin.cpp, //brc/brc.upp, //brc/simplebin.brc, //brc/simplebin.cpp: U++ Core demos embedding files as binary resources, including compressed formats, arrays, and wildcard-selected assets, then inspecting or decompressing them.
+//build_info/build_info.cpp, //build_info/build_info.upp, //build_info/main.cpp: U++ Core console demo reporting build metadata supplied by the builder, including compile time, user, machine, and Git revision details.
+//build_info_simple/build_info_simple.upp, //build_info_simple/main.cpp: U++ Core console demo that directly includes build_info.h to display available build and version-control metadata.
+//CaptureScreenDll/CaptureScreenDll.upp, //CaptureScreenDll/main.cpp: Windows DLL exposing a screen-region capture function that saves screenshots in PNG, BMP, JPG, GIF, or TIFF format.
+//Chameleon/Chameleon.iml, //Chameleon/Chameleon.lay, //Chameleon/Chameleon.upp, //Chameleon/main.cpp: U++ Chameleon GUI demo for switching button skins, including host, standard, classic, and custom color-, image-, and function-drawn styles.
+//CoDoExceptions/CoDoExceptions.cpp, //CoDoExceptions/CoDoExceptions.upp: U++ Core console demo showing exceptions thrown in a CoDo worker thread being caught by the caller.
+//ColumnList/ColumnList.upp, //ColumnList/main.cpp: U++ GUI comparison of ColumnList’s default, row, and column modes, using a custom icon-and-text item display.
+//ColumnListDnD/ColumnListDnD.upp, //ColumnListDnD/main.cpp: U++ ColumnList drag-and-drop demo supporting text insertion, moving selected items, and dropping selections to calculate their sum.
+//Common/Common.cpp, //Common/Common.upp: U++ Core demo of custom value-type conventions: comparison, hashing, serialization, XML conversion, null handling, and sorted map aggregation.
+//Complex/Complex.cpp, //Complex/Complex.upp: U++ Core console demo of complex-number properties and arithmetic using the Complex class.
+//Compression/Compression.cpp, //Compression/Compression.upp: U++ Core demo streaming file compression and decompression with zlib, LZ4, and Zstandard.
+//ConditionVariable/ConditionVariable.cpp, //ConditionVariable/ConditionVariable.upp: U++ multithreaded producer–consumer demo using condition variables and a mutex to coordinate a bounded queue and graceful shutdown.
+//ConsoleDraw/ConsoleDraw.upp, //ConsoleDraw/main.cpp: U++ headless drawing demo rendering text and RichText to PNG images and a PDF without a GUI.
+//Convert/Convert.upp, //Convert/main.cpp: U++ GUI demo of a custom Convert that validates and parses binary input, synchronizing it with a decimal integer field.
+//Counter/Counter.cpp, //Counter/Counter.h, //Counter/Counter.upp, //Counter/Counter.usc: Reusable U++ counter widget that increments on click and displays a centered value, with configurable styling and a CtrlLib designer definition.
+//CoWork/CoWork.upp, //CoWork/main.cpp: U++ GUI demo comparing CoWork-parallel and single-core image rendering, toggled by clicking the window.
+//CoWorkCancel/CoWorkCancel.cpp, //CoWorkCancel/CoWorkCancel.upp: U++ Core demo scheduling parallel CoWork tasks and canceling them cooperatively via cancellation checks.
+//CoWorkCoDo/CoWorkCoDo.upp, //CoWorkCoDo/CoWorkLoop.cpp: U++ Core demo using CoDo to parallelize parsing and summing numbers across generated data strings.
+//CoWorkerResources/CoWorkerResources.cpp, //CoWorkerResources/CoWorkerResources.upp: U++ multithreaded demo using CoWorkerResources to give each CoPartition worker its own stateful computation model.
+//CParser/CParser.upp, //CParser/main.cpp: U++ Core console demo of an interactive expression evaluator with variables, assignments, arithmetic precedence, and parse-error handling.
+//CtrlMapper/CtrlMapper.lay, //CtrlMapper/CtrlMapper.upp, //CtrlMapper/CtrlRetriever.lay, //CtrlMapper/main.cpp: U++ GUI demo using CtrlMapper to load a C++ struct into dialog controls and map edited values back, including scaled distance input.
+//CtrlPos/CtrlPos.lay, //CtrlPos/CtrlPos.upp, //CtrlPos/main.cpp: U++ GUI demo visually illustrating logical control positioning methods and how layouts respond to window resizing.
+//CtrlRangeLoop/CtrlRangeLoop.upp, //CtrlRangeLoop/main.cpp: U++ GUI demo iterating over a window’s child controls with a range-based loop and concatenating their values.
+//CtrlRetriever/CtrlRetriever.lay, //CtrlRetriever/CtrlRetriever.upp, //CtrlRetriever/main.cpp: U++ GUI demo binding dialog controls to C++ variables with CtrlRetriever and retrieving the edited values.
+//Cuda/Cuda.cpp, //Cuda/Cuda.upp, //Cuda/info.qtf, //Cuda/MSVS22x64.bm, //Cuda/shared.h, //Cuda/Test.cu: Experimental U++ CUDA demo applying GPU kernels to multiply float arrays and validating results against CPU calculations.
+//CursorOverride/CursorOverride.upp, //CursorOverride/main.cpp: U++ GUI demo temporarily changing the mouse cursor on click, then restoring its previous shape after a delay.
+//CustomTitleBar/CustomTitleBar.upp, //CustomTitleBar/main.cpp: U++ GUI demo implementing a custom window title bar with an embedded menu and draggable title area, plus a fallback for unsupported platforms.
+//DbgScripts/DbgScripts.cpp, //DbgScripts/DbgScripts.upp, //DbgScripts/Scripts.dbg: U++ debugger scripting demo defining custom visualizers for user-defined strings, arrays, indirect arrays, and maps.
+//DerivedLayout/DerivedLayout.h, //DerivedLayout/DerivedLayout.lay, //DerivedLayout/DerivedLayout.upp, //DerivedLayout/main.cpp: U++ GUI demo showing how a derived window layout extends a base layout with additional controls.
+//DetectPrivilegedProcess/DetectPrivilegedProcess.upp, //DetectPrivilegedProcess/main.cpp: U++ GUI utility detects administrator/root privileges and warns of the associated security risk.
+//Display/Display.cpp, //Display/Display.upp: U++ GUI demo using a custom Display to show each DropList font option rendered in its own typeface.
+//DockingExample1/DockingExample1.upp, //DockingExample1/main.cpp: U++ Docking demo showing how to add and arrange basic dockable ArrayCtrl and TreeCtrl panes, with a docking manager.
+//DockingExample2/app.tpp/all.i, //DockingExample2/app.tpp/userguide_en-us.tpp, //DockingExample2/app.tpp/userguide_en-us.tppi: Compressed English user-guide topic resources bundled for display within the DockingExample2 application.
+//DockingExample2/DefaultLayout.brc, //DockingExample2/defaultlayout.dat, //DockingExample2/DockingExample.lay, //DockingExample2/DockingExample2.upp, //DockingExample2/docklayout.dat, //DockingExample2/main.cpp: Advanced U++ Docking demo with configurable docking permissions, window management, persistent layouts, and an embedded default layout and user guide.
+//DragAndDrop/DragAndDrop.upp, //DragAndDrop/main.cpp: U++ GUI demo dragging custom text data between application instances to insert or move nodes within TreeCtrl hierarchies.
+//DragAndDrop1/DragAndDrop1.upp, //DragAndDrop1/main.cpp: U++ GUI demo of low-level drag-and-drop with custom binary text-and-color data, plain-text support, and visual drop feedback.
+//DragAndDrop2/DragAndDrop2.upp, //DragAndDrop2/main.cpp: U++ GUI demo of low-level drag-and-drop with data rendered on demand through GetSelectionData, supporting custom payloads and text formats.
+//DragAndDropImg/DragAndDropImg.upp, //DragAndDropImg/main.cpp: U++ GUI demo of accepting dragged images, displaying them, and highlighting the window while a valid drop is active.
+//Drawing/Drawing.cpp, //Drawing/Drawing.upp: U++ GUI demo recording vector-style content in a Drawing and rendering it at multiple sizes and positions.
+//DropFiles/DropFiles.upp, //DropFiles/main.cpp: U++ GUI demo accepting file drops or clipboard-pasted files, displaying their paths, and allowing them to be dragged out as copies.
+//DropGridExample/DropGridExample.upp, //DropGridExample/main.cpp: U++ DropGrid GUI demo showcasing tabular data, row coloring, value columns, selection, and configurable action buttons.
+//DropTree/DropTree.upp, //DropTree/main.cpp: U++ GUI demo of a DropTree control displaying an icon-based hierarchy of computers and files.
+//DynamicDlg/dialog.xml, //DynamicDlg/DynamicDlg.upp, //DynamicDlg/main.cpp: U++ GUI demo building a dialog dynamically from XML-defined options and text fields, then retrieving a control’s value by ID.
+//EncodeDecode/EncodeDecode.cpp, //EncodeDecode/EncodeDecode.upp: U++ Core console demo of web-related encoding and decoding: hexadecimal, Base64, URL, quoted-printable, and HTML entity handling.
+//EscApp/EscApp.cpp, //EscApp/EscApp.upp, //EscApp/script.esc: U++ Esc scripting demo embedding console input/output functions in an interactive BMI calculator script.
+//Event/Event.upp, //Event/main.cpp: U++ Core demo of callback events, showing lambda composition, parameterized actions, and safe callbacks that respect object lifetimes.
+//EventPickClone/CallbackPickClone.cpp, //EventPickClone/EventPickClone.upp: U++ Core demo comparing cloned and moved container captures in callbacks, illustrating clone versus pick semantics.
+//EventProxy/CallbackProxy.cpp, //EventProxy/EventProxy.upp: U++ Core demo of a callback proxy that forwards invocation to a callback whose target can be changed dynamically.
+//Events/Events.cpp, //Events/Events.upp: U++ GUI event monitor logging mouse, keyboard, focus, activation, and layout events to an on-screen list.
+//FileSelFileCtrl/FileSelFileCtrl.upp, //FileSelFileCtrl/format.lay, //FileSelFileCtrl/main.cpp: U++ GUI demo adding an encoding dropdown to a FileSel save dialog and reporting the selected path and format.
+//FileSelLazyIcon/FileSelLazyIcon.upp, //FileSelLazyIcon/main.cpp: U++ GUI demo loading file icons or image previews lazily in a separate thread within the file selector.
+//FileSelPreview/FileSelPreview.upp, //FileSelPreview/main.cpp: U++ GUI demo adding a live image preview control to a file selector for common image formats.
+//FileTabsExample/FileTabsExample.h, //FileTabsExample/FileTabsExample.lay, //FileTabsExample/FileTabsExample.upp, //FileTabsExample/main.cpp: U++ FileTabs/TabBar GUI demo for managing file tabs, with drag-and-drop and configurable grouping, sorting, stacking, icons, and close prompts.
+//FilterStream/FilterStream.cpp, //FilterStream/FilterStream.upp: U++ Core demo of filtered input/output streams for gzip compression, progress monitoring, HTTP content streaming, and custom output sinks.
+//FindAllPaths/FindAllPaths.cpp, //FindAllPaths/FindAllPaths.upp: U++ Core console demo listing directory paths, filtering by file patterns, and optionally including subfolders.
+//Format/Format.cpp, //Format/Format.upp: U++ Core console demo showcasing string formatting for numbers, currency, dates, localization, padding, and conditional text.
+//Frame/Frame.upp, //Frame/main.cpp: U++ GUI demo illustrating built-in and custom control frames, including frame painting, layout, embedded controls, and frame management.
+//FullScreen/FullScreen.upp, //FullScreen/main.cpp: U++ GUI demo launching a fullscreen window with a button to close it.
+//geotiff/bogota.tif, //geotiff/geotiff.cpp, //geotiff/geotiff.upp: U++ console demo reading GeoTIFF metadata, validating its affine transform, and reporting projected bounds and raster properties.
+//GetDataFile/data.txt, //GetDataFile/GetDataFile.cpp, //GetDataFile/GetDataFile.upp: U++ Core demo locating and reading a bundled application data file with GetDataFile.
+//GetLayoutId/GetLayoutId.lay, //GetLayoutId/GetLayoutId.upp, //GetLayoutId/main.cpp, //GetLayoutId/MyApp.lay: U++ GUI demo using layout IDs to load and save form fields as JSON configuration data.
+//GLDrawDemo/GLDrawDemo.upp, //GLDrawDemo/main.cpp: U++ OpenGL GUI demo rendering shapes, images, clipped and rotated text inside a resizable GLCtrl.
+//GridCtrlTest/GridCtrlTest.cpp, //GridCtrlTest/GridCtrlTest.h, //GridCtrlTest/GridCtrlTest.lay, //GridCtrlTest/GridCtrlTest.upp, //GridCtrlTest/Panel.cpp, //GridCtrlTest/Panel.h, //GridCtrlTest/Panel.lay, //GridCtrlTest/TestArrayCtrl.cpp, //GridCtrlTest/TestExcelGrid.cpp, //GridCtrlTest/TestFocusLost.cpp, //GridCtrlTest/TestMain.cpp, //GridCtrlTest/TestPropertyGrid.cpp: U++ GridCtrl test application showcasing editable, Excel-style, property, and ArrayCtrl grids with configurable appearance, behavior, and XML import/export.
+//GuiLock/GuiLock.upp, //GuiLock/main.cpp: U++ multithreaded GUI demo showing GuiLock-protected control updates and safe GUI-thread prompts from a worker.
+//GuiMT/Divisors.lay, //GuiMT/GuiMT.upp, //GuiMT/main.cpp: U++ multithreaded GUI demo computing divisors in worker threads and posting incremental results to the interface via PostCallback.
+//guiplatform.h: Conditional build header selecting platform-specific GUI backends, keycodes, and framebuffer interfaces based on compile-time flags.
+//GuiWebCrawler/GuiWebCrawler.cpp, //GuiWebCrawler/GuiWebCrawler.lay, //GuiWebCrawler/GuiWebCrawler.upp: U++ GUI web crawler using asynchronous HTTP requests to discover URLs, track request status and response paths, and open selected pages.
+//GuiWebDownload/GuiWebDownload.upp, //GuiWebDownload/main.cpp: U++ GUI HTTP downloader streaming files to disk with progress updates, cancellation, and error reporting.
+//HotKey/HotKey.upp, //HotKey/main.cpp: U++ GUI demo registering and unregistering system-wide hotkeys that trigger prompt dialogs.
+//Https/Https.cpp, //Https/Https.upp, //Https/server.crt, //Https/server.csr, //Https/server.key: U++ Core demo of a local HTTPS server that handles browser requests and returns request details using bundled TLS credentials.
+//HttpServer/HttpServer.cpp, //HttpServer/HttpServer.upp: U++ Core demo of a basic HTTP/SCGI server that serves request details and current time, with optional multithreaded handling.
+//IdCtrls/IdCtrls.lay, //IdCtrls/IdCtrls.upp, //IdCtrls/main.cpp: U++ GUI demo mapping form controls to named IDs for loading and saving their values as JSON.
+//ImageDraw/ImageDraw.upp, //ImageDraw/main.cpp: U++ GUI demo creating a raster image in code with ImageDraw, then displaying it in a resizable window.
+//ImageEncoders/ImageEncoders.upp, //ImageEncoders/main.cpp: U++ GUI demo saving a generated raster image in PNG, BMP, GIF, JPEG, and TIFF formats with varied bit depths and quality settings.
+//iml/icon.ico, //iml/image.cpp, //iml/image.iml, //iml/iml.upp: U++ GUI demo embedding an image-list resource and displaying it through generated, named, and runtime image lookups.
+//INI/INI.cpp, //INI/INI.upp, //INI/INI2.cpp, //INI/test.ini: U++ Core demo of typed INI settings with defaults, file loading, runtime updates, and access across source files.
+//IzeLambda/IzeLambda.cpp, //IzeLambda/IzeLambda.upp: U++ Core demo using a shared templated serialization method and lambdas to encode nested data as both XML and JSON.
+//JSON/JSON.upp, //JSON/main.cpp, //JSON/test.json: U++ Core demo parsing, traversing, partially reading, formatting, and composing nested JSON objects and arrays.
+//Jsonize/Jsonize.cpp, //Jsonize/Jsonize.upp: U++ Core demo serializing and restoring a structured object with containers and scalar fields as JSON and XML.
+//LambdaConvert/LambdaConvert.upp, //LambdaConvert/main.cpp: U++ GUI demo using LambdaConvert to display ArrayCtrl integer values as Roman numerals.
+//Layout/Layout.cpp, //Layout/Layout.lay, //Layout/Layout.upp: U++ GUI demo using a generated layout for a modal integer-entry dialog that displays submitted values until canceled.
+//Layouts/layoutfile1.lay, //Layouts/layoutfile2.lay, //Layouts/Layouts.h, //Layouts/Layouts.upp, //Layouts/main.cpp: U++ GUI demo organizing shared and local layouts into a tabbed window, with a button opening a dynamically populated modal dialog.
+//LazyUpdate/LazyUpdate.cpp, //LazyUpdate/LazyUpdate.upp: U++ Core demo of LazyUpdate for thread-safe, on-demand recomputation of a cached sum after data changes.
+//LinearInterpolation/LinearInterpolation.cpp, //LinearInterpolation/LinearInterpolation.upp: U++ Core console demo of linear interpolation across numbers, geometry, and colors, including extrapolation beyond endpoints.
+//LinuxFb/keymap.cpp, //LinuxFb/Keys.h, //LinuxFb/LinuxFb.h, //LinuxFb/LinuxFb.upp, //LinuxFb/LinuxFbLocal.h, //LinuxFb/Local.h, //LinuxFb/Proc.cpp, //LinuxFb/vgakeyboard.h, //LinuxFb/Win.cpp: Linux framebuffer GUI backend providing display initialization, virtual-terminal handling, and raw keyboard/mouse event translation.
+//Log/log.cpp, //Log/Log.upp: U++ Core console demo of diagnostic logging, including structured dumps, container output, hexadecimal views, and debug/release log behavior.
+//LRUCache/LRUCache.cpp, //LRUCache/LRUCache.upp: U++ Core demo caching factorial results with LRUCache, limiting cache size and serializing access in multithreaded builds.
+//Macro/example.txt, //Macro/Func.usc, //Macro/Macro.cpp, //Macro/Macro.upp, //Macro/Macro.usc: TheIDE macro-language tutorial demonstrating editor automation, text analysis, user interaction, project/build queries, and command execution.
+//MarkdownViewer/example.md, //MarkdownViewer/main.cpp, //MarkdownViewer/MarkdownViewer.upp, //MarkdownViewer/tux.png: U++ GUI Markdown viewer that renders documents and relative images, with file opening and QTF clipboard export.
+//Menu/menu.cpp, //Menu/Menu.upp: U++ GUI demo of MenuBar construction, including a toggleable submenu, checked items, callbacks, and a keyboard shortcut.
+//MenuBarCheck/main.cpp, //MenuBarCheck/MenuBarCheck.upp: U++ GUI demo showing a right-click popup menu with a toggleable checked item.
+//MenuBarValue/main.cpp, //MenuBarValue/MenuBarValue.upp: U++ GUI demo of a local popup menu returning the selected value or reporting when the menu is canceled.
+//MtRpcClient/MtRpcClient.cpp, //MtRpcClient/MtRpcClient.upp: U++ multithreaded XML-RPC client demo issuing concurrent GetClientList requests and logging responses or errors.
+//MtRpcServer/MtRpcServer.cpp, //MtRpcServer/MtRpcServer.upp: U++ multithreaded XML-RPC server demo serving client-list data through a worker pool with Ctrl+C shutdown handling.
+//One/One.cpp, //One/One.upp: U++ Core demo of One ownership for polymorphic streams, showing two ways to create and use a FileIn.
+//OpenGL/main.cpp, //OpenGL/OpenGL.upp: U++ GLCtrl demo rendering interactive 3D OpenGL shapes and capturing the view as a PNG screenshot.
+//OptionBox/main.cpp, //OptionBox/OptionBox.upp, //OptionBox/test.lay: U++ GUI demo of an auto-disabling OptionBox that groups and controls the enabled state of child widgets.
+//Paint/Draw.cpp, //Paint/Paint.upp: U++ GUI demo of custom painting with Draw primitives, including lines, shapes, images, centered text, and clipping.
+//PaintHook/main.cpp, //PaintHook/PaintHook.upp: U++ GUI demo installing a global paint hook that overlays custom graphics and text on control painting.
+//ParallelProgress/main.cpp, //ParallelProgress/ParallelProgress.upp: U++ GUI demo running parallel CoDo work while updating a cancelable progress indicator.
+//PdfDrawJPEG/hermes.jpg, //PdfDrawJPEG/main.cpp, //PdfDrawJPEG/PdfDrawJPEG.upp: U++ demo embedding a JPEG image in a generated PDF and opening the PDF in a web browser.
+//Pen/main.cpp, //Pen/Pen.upp: U++ GUI demo of pressure-sensitive pen drawing that displays pen metadata such as tilt, rotation, and eraser state.
+//Pop3/Pop3.cpp, //Pop3/Pop3.upp: U++ console demo connecting to a POP3 server over SSL to retrieve messages and display parsed headers and attachment-part details.
+//PrinterJob/main.cpp, //PrinterJob/PrinterJob.upp: U++ GUI demo configuring a printer job and printing large centered text, with optional landscape and printer selection.
+//PromptRedirect/main.cpp, //PromptRedirect/PromptRedirect.upp: U++ GUI demo redirecting standard prompts to a custom handler that logs the prompt and returns a result.
+//Ptr/main.cpp, //Ptr/Ptr.upp: U++ Core demo showing Ptr as a weak pointer that automatically becomes null when its referenced object is destroyed.
+//Qtf/main.cpp, //Qtf/Qtf.upp: U++ RichEdit demo showcasing QTF markup for text styling, alignment, lists, links, tabs, and tables.
+//QtfDrawing/main.cpp, //QtfDrawing/QtfDrawing.upp: U++ GUI demo embedding code-generated vector drawings in QTF text and table cells.
+//Range/Range.cpp, //Range/Range.upp: U++ Core console demo of range utilities for slicing, filtering, viewing, generating constant ranges, and sorting subranges.
+//RawRichText/main.cpp, //RawRichText/RawRichText.upp: U++ GUI demo constructing RichText programmatically with varied typography, links, paragraph formatting, images, and tables.
+//RectTracker/main.cpp, //RectTracker/RectTracker.upp: U++ GUI demo of RectTracker for interactively resizing or moving rectangles and positioning lines with varied tracking styles.
+//Regex/Regex.cpp, //Regex/Regex.upp: U++ Core console demo of regular-expression matching, capture groups, filename patterns, and handling invalid patterns.
+//Reports/main.cpp, //Reports/Reports.upp: U++ GUI demo generating a paginated report with QTF text, tables, custom drawings, and page headers.
+//RescaleFilter/c.cpp, //RescaleFilter/image.iml, //RescaleFilter/main.cpp, //RescaleFilter/RescaleFilter.upp: U++ GUI demo comparing image-rescaling filters at multiple sizes, including a custom bicubic kernel implementation.
+//RichImlImage/main.cpp, //RichImlImage/RichImlImage.upp: U++ GUI demo embedding an internal IML image in QTF prompt text.
+//RichTextIterator/main.cpp, //RichTextIterator/RichTextIterator.upp, //RichTextIterator/Test.qtf: U++ Core demo traversing RichText, including tables, to extract embedded image objects and save them as PNG files.
+//RichTextLayoutTracer/main.cpp, //RichTextLayoutTracer/RichTextLayoutTracer.upp: U++ Report demo tracing RichText layout to count table rows per page and annotate the resulting pages.
+//RichTextObject/main.cpp, //RichTextObject/RichTextObject.upp: U++ RichEdit demo defining, inserting, rendering, and editing a custom RichObject embedded in QTF text.
+//Rpc/Rpc.cpp, //Rpc/Rpc.upp: U++ Core demo defining and invoking local JSON-RPC and XML-RPC methods with positional and named arguments and error handling.
+//ScrollBar/main.cpp, //ScrollBar/ScrollBar.upp: U++ GUI demo implementing a scrollable text view with ScrollBar support for mouse-wheel, keyboard, and page-size navigation.
+//SDL2Uword/main.cpp, //SDL2Uword/SDL2Uword.upp: SDL2/OpenGL virtual-GUI demo of a multiwindow QTF editor with file management, recent documents, printing, and drag-and-drop.
+//SelectFile/main.cpp, //SelectFile/SelectFile.upp: U++ GUI demo of file-selection helpers for opening, saving, and reading files, including counting text-file lines.
+//Serialize/main.cpp, //Serialize/Serialize.upp: U++ Core demo of binary serialization for loading, updating, and saving a custom data structure.
+//SetLayout/SetLayout.cpp, //SetLayout/SetLayout.lay, //SetLayout/SetLayout.upp: U++ GUI demo switching a window between two control layouts at runtime using SetLayout.
+//SetSurface/main.cpp, //SetSurface/SetSurface.upp: U++ GUI demo drawing raw RGBA pixel buffers onto a window with SetSurface at different sizes and source regions.
+//SetUppLogLine/SetUppLogLine.cpp, //SetUppLogLine/SetUppLogLine.upp: U++ Core demo customizing the logging output callback while preserving standard log handling.
+//SFtpFileSel/SFtpFileSel.cpp, //SFtpFileSel/SFtpFileSel.upp: U++ GUI demo browsing an SFTP server through FileSel and downloading selected files with connection and transfer progress.
+//SignPDF/certificate.pem, //SignPDF/privatekey.pem, //SignPDF/SignPDF.cpp, //SignPDF/SignPDF.upp: U++ demo generating digitally signed PDFs with certificate and private key, including invisible signatures and visible signature fields.
+//SimpleEditDlgs/main.cpp, //SimpleEditDlgs/SimpleEditDlgs.upp: U++ GUI demo of simple modal editors for text, required text, bounded numbers, and dates.
+//Slider/main.cpp, //Slider/Slider.h, //Slider/Slider.lay, //Slider/Slider.upp: U++ GUI demo comparing horizontal and vertical sliders with normal and reversed ranges and live value labels.
+//SliderProgressInd/main.cpp, //SliderProgressInd/SliderProgressInd.lay, //SliderProgressInd/SliderProgressInd.upp: U++ GUI demo linking a slider to a progress indicator and live numeric label.
+//SMTP/SMTP.cpp, //SMTP/SMTP.upp: U++ console demo sending authenticated SSL email through SMTP with a text body and file attachments.
+//SocketClient/SocketClient.cpp, //SocketClient/SocketClient.upp: U++ Core TCP client demo sending requests to a companion server and printing its line-based responses.
+//SocketServer/SocketServer.cpp, //SocketServer/SocketServer.upp: U++ Core TCP server demo responding to line-based client requests with the current time or a tripled number.
+//SplitJoinMerge/JoinMerge.cpp, //SplitJoinMerge/SplitJoinMerge.upp: U++ Core console demo of splitting, joining, and merging strings with standard and custom delimiters.
+//Splitter/main.cpp, //Splitter/Splitter.upp: U++ GUI demo of nested resizable split panes, with a button to zoom-toggle a splitter section.
+//SplitterFrame/main.cpp, //SplitterFrame/SplitterFrame.upp: U++ GUI demo of a resizable SplitterFrame separating a Roman-numeral list pane from a custom-painted view.
+//SplitterFrame1/main.cpp, //SplitterFrame1/SplitterFrame1.upp, //SplitterFrame1/StandardLayout.lay: U++ GUI demo combining a resizable SplitterFrame list pane with a standard OK/Cancel dialog layout.
+//SqlArray/app.lay, //SqlArray/db.sch, //SqlArray/main.cpp, //SqlArray/SqlArray.upp: U++ GUI demo editing SQLite book and borrowing-record tables through linked master–detail SqlArray controls.
+//SqlCtrls/main.cpp, //SqlCtrls/Model.sch, //SqlCtrls/SqlCtrls.h, //SqlCtrls/SqlCtrls.lay, //SqlCtrls/SqlCtrls.upp: U++ GUI demo of SQLite person-record CRUD, using SqlCtrls to map database fields to dialog controls and SqlArray to list records.
+//SqlExp/SqlExp.cpp, //SqlExp/SqlExp.sch, //SqlExp/SqlExp.upp: U++ SQL expression demo showing how queries, joins, aggregates, inserts, updates, deletes, and recursive CTEs translate to PostgreSQL.
+//SqlIdOpt/SqlIdOpt.cpp, //SqlIdOpt/SqlIdOpt.upp: U++ SQL demo showing how SqlId options control identifier quoting and lowercase formatting in generated queries.
+//SqlS_fn/main.cpp, //SqlS_fn/Schema.sch, //SqlS_fn/SqlS_fn.upp: U++ SQL demo exploring generated schema-structure utilities for field access, updates, comparison, metadata, and custom field traversal.
+//SQL_MSSQL/app.cpp, //SQL_MSSQL/app.h, //SQL_MSSQL/database.sch, //SQL_MSSQL/SQL_MSSQL.upp: U++ console demo connecting to Microsoft SQL Server via ODBC, applying a schema, inserting sample records, and querying them.
+//SQL_MultiDB/db2schema.cpp, //SQL_MultiDB/main.cpp, //SQL_MultiDB/multidb.h, //SQL_MultiDB/mysql_schema.sch, //SQL_MultiDB/sqlite3_schema.sch, //SQL_MultiDB/SQL_MultiDB.upp: U++ SQL demo managing separate MySQL and SQLite connections with distinct schemas, migrations, and database-specific queries.
+//SQL_MySql/main.cpp, //SQL_MySql/schema.sch, //SQL_MySql/SQL_MySql.upp: U++ console demo connecting to MySQL, creating or upgrading a table, inserting UUID values, and querying recent records.
+//SQL_Oracle/main.cpp, //SQL_Oracle/SQL_Oracle.upp: U++ console demo connecting to an Oracle database and querying employee names and job titles.
+//SQL_PostgreSql/database.sch, //SQL_PostgreSql/Postgres.cpp, //SQL_PostgreSql/Postgres.h, //SQL_PostgreSql/Postgres.lay, //SQL_PostgreSql/SQL_PostgreSql.upp: U++ GUI demo connecting to PostgreSQL, managing schema and sample partner data, and displaying records in a refreshable SqlArray.
+//SQL_Sqlite3/simple.cpp, //SQL_Sqlite3/simple.h, //SQL_Sqlite3/simple.sch, //SQL_Sqlite3/SQL_Sqlite3.upp: U++ SQLite console demo covering schema setup, table enumeration, CRUD operations, parameterized inserts, and query results.
+//SshBasics/Exec.cpp, //SshBasics/ExecMT.cpp, //SshBasics/main.cpp, //SshBasics/PickSemantics.cpp, //SshBasics/Polymorphism.cpp, //SshBasics/Scp.cpp, //SshBasics/SFtp.cpp, //SshBasics/SFtpFileSystemInfo.cpp, //SshBasics/SFtpMT.cpp, //SshBasics/SFtpMT2.cpp, //SshBasics/SFtpStream.cpp, //SshBasics/Shell.cpp, //SshBasics/SshBasics.h, //SshBasics/SshBasics.upp, //SshBasics/Tunnel.cpp, //SshBasics/VerboseLogging.cpp, //SshBasics/X11Shell.cpp: U++ Core/SSH reference suite demonstrating SFTP/SCP transfers, remote commands and shells, forwarding, asynchronous operations, and SSH object utilities.
+//StatusBar/main.cpp, //StatusBar/StatusBar.upp: U++ GUI demo of a StatusBar showing mouse coordinates, custom position indicators, temporary messages, and progress.
+//StreamGetSzPtr/StreamGetSzPtr.cpp, //StreamGetSzPtr/StreamGetSzPtr.upp: U++ Core benchmark comparing bytewise, buffered, and SIMD-optimized methods for counting lines in large streams.
+//Strings/Strings.cpp, //Strings/Strings.upp: U++ Core console demo of String operations, searching, slicing, replacement, trimming, Unicode conversion, and mutable buffers.
+//SuggestCtrl/main.cpp, //SuggestCtrl/SuggestCtrl.upp: U++ GUI demo of SuggestCtrl autocomplete using case-insensitive C++ keyword suggestions and custom delimiters.
+//Switch/main.cpp, //Switch/switch.lay, //Switch/Switch.upp: U++ GUI demo of Switch controls with labeled values, disabled cases, change callbacks, and a layout-based dialog.
+//TabDlg/main.cpp, //TabDlg/TabDlg.lay, //TabDlg/TabDlg.upp: U++ GUI demo building an OK/Cancel tabbed dialog from two layouts containing different controls.
+//ThemeChangeSensitive/main.cpp, //ThemeChangeSensitive/MyApp.h, //ThemeChangeSensitive/MyApp.lay, //ThemeChangeSensitive/SkinSensitive.lay, //ThemeChangeSensitive/ThemeChangeSensitive.upp: U++ GUI demo comparing fixed and theme-aware colors and images, with controls to switch skins and react dynamically to theme changes.
+//Timing/main.cpp, //Timing/Timing.upp: U++ Core console demo using timing macros to profile random generation, string conversion, and index insertion.
+//Topic/app.tpp/all.i, //Topic/app.tpp/main_en-us.tpp, //Topic/app.tpp/main_en-us.tppi, //Topic/app.tpp/page2_en-us.tpp, //Topic/app.tpp/page2_en-us.tppi: Topic++ example containing two linked English help pages in editable and compressed resource formats.
+//Topic/Topic.cpp, //Topic/Topic.upp: U++ GUI demo embedding Topic++ documentation and displaying it in an in-app HelpWindow.
+//TrayIcon/icon.ico, //TrayIcon/main.cpp, //TrayIcon/tray.iml, //TrayIcon/TrayIcon.upp: U++ GUI demo placing an icon in the system tray with click and double-click actions, a tooltip, and an exit menu.
+//TreeCtrl/main.cpp, //TreeCtrl/TreeCtrl.upp: U++ GUI demo of TreeCtrl file hierarchies with lazy expansion, editable nodes, OptionTree, and selection status display.
+//TreeCtrlDnD/main.cpp, //TreeCtrlDnD/TreeCtrlDnD.upp: U++ GUI demo of TreeCtrl drag-and-drop, moving selected nodes or inserting dropped text into a hierarchy.
+//TreeCtrlEdited/main.cpp, //TreeCtrlEdited/TreeCtrlEdited.upp: U++ GUI demo enabling inline TreeCtrl editing with default text and custom integer editors.
+//Tuple/Tuple.cpp, //Tuple/Tuple.upp: U++ Core console demo of Tuple and Tie for element access, mutation, conversion, comparison, structured binding, and indexing.
+//UnixSocketClient/UnixSocketClient.cpp, //UnixSocketClient/UnixSocketClient.upp: U++ Core Unix-domain socket client demo sending line-based requests to a companion server and printing its responses.
+//UnixSocketServer/UnixSocketServer.cpp, //UnixSocketServer/UnixSocketServer.upp: U++ Core Unix-domain socket server demo returning the current time or tripled numeric requests from local clients.
+//UrlInfo/UrlInfo.cpp, //UrlInfo/UrlInfo.upp: U++ Core console demo parsing a URL into its components and extracting scalar and array query parameters.
+//UscCtrl/main.cpp, //UscCtrl/main.lay, //UscCtrl/UscCtrl.upp: U++ GUI demo integrating a custom CounterCtrl into a designer layout, setting its value and style, and displaying the result.
+//Value/Value.cpp, //Value/Value.upp: U++ Core demo of Value as type-erased storage for built-in and custom data, including type inspection, errors, and serialization.
+//ValuePick/ValuePick.cpp, //ValuePick/ValuePick.upp: U++ Core demo moving ValueArray and ValueMap contents into sortable containers, sorting them, and moving them back.
+//ValueRef/ValueRef.cpp, //ValueRef/ValueRef.upp: U++ Core demo building and mutating nested Value structures by reference, then serializing them as JSON.
+//VirtualArray/main.cpp, //VirtualArray/VirtualArray.upp: U++ GUI demo of a data-free virtual ArrayCtrl with 900,000 generated rows, displaying row numbers as numerals and words.
+//Watermark/main.cpp, //Watermark/Watermark.h, //Watermark/Watermark.upp: U++ Report demo adding a repeated background watermark to generated pages, including transparent table content.
+//WebImage/main.cpp, //WebImage/WebImage.upp: U++ GUI demo downloading an image over HTTPS with HttpRequest and displaying it in a window.
+//WebSocket/demo.html, //WebSocket/WebSocket.cpp, //WebSocket/WebSocket.upp: U++ Core WebSocket demo pairing a browser test page with a server that receives a message and replies.
+//WinFb/Keys.h, //WinFb/Local.h, //WinFb/Proc.cpp, //WinFb/Win.cpp, //WinFb/WinFb.h, //WinFb/WinFb.upp: Windows framebuffer GUI backend providing window creation, framebuffer presentation, event handling, and key-code mapping.
+//XML/XML.cpp, //XML/XML.upp: U++ Core console demo creating, parsing, and modifying XML configuration data with XmlTag, XmlParser, and XmlNode.
+//Xmlize/Xmlize.cpp, //Xmlize/Xmlize.upp: U++ Core demo serializing and restoring structured data, containers, and language settings using XML persistence helpers.
+//XmlizeCustomValue/XmlizeCustomValue.cpp, //XmlizeCustomValue/XmlizeCustomValue.upp: U++ Core demo registering a custom Value type and serializing its fields as XML attributes.
+//Xmlize_std/Xmlize.cpp, //Xmlize_std/Xmlize_std.upp: U++ Core demo adding XML serialization support for `std::vector<int>` and verifying a round trip.
+//XmlRpcCall/main.cpp, //XmlRpcCall/XmlRpcCall.upp: U++ Core demo calling a public XML-RPC currency-conversion service and handling returned values and errors.
+//XmlRpcClient/XmlRpcClient.cpp, //XmlRpcClient/XmlRpcClient.upp: U++ Core demo client for a companion RPC server, issuing XML-RPC ping and calculations plus a JSON-RPC shutdown request.
+//XmlRpcServer/XmlRpcServer.cpp, //XmlRpcServer/XmlRpcServer.upp: U++ Core XML-RPC server demo providing ping and arithmetic methods with division and operator error handling.
+//Zip/Zip.cpp, //Zip/Zip.upp: U++ console demo creating a ZIP archive with folders and files, then iterating its entries to inspect metadata and contents.

@@ -222,6 +222,7 @@ file
 	Win32Util.h,
 	Win32Util.cpp,
 	Meta readonly separator,
+	instructions.ai.txt,
 	sub.upt,
 	core.upt,
 	core.defs,

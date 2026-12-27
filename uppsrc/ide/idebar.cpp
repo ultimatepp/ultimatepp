@@ -1054,30 +1054,45 @@ void Ide::MainMenu(Bar& menu)
 		bar.Add("Summarize resource directory...", [this] { AIResourceSummary(); });
 		bar.Add(GetAIPreferencesPath().GetCount(), "AI Programming preferences...", [this] { AIPreferences(); });
 		String pkg = GetActivePackage();
-		if(pkg.GetCount()) {
+		if(pkg.GetCount() && *pkg != '<') {
 			String summaries = SourcePath(pkg, "ai/summary.ai.txt");
 			bar.Add(FileExists(summaries), "Show header summary file of " + pkg,
 			        [this, summaries] { EditFile(summaries); });
 		}
 		if(ai_diagnostics)
 			bar.Sub("Diagnostic", [this](Bar& menu) {
+				menu.Add("Show AILog in AI output", [this] {
+					ai_log_to_output = !ai_log_to_output;
+				}).Check(ai_log_to_output);
 				auto AddMenuFile = [&](const char *text, const char *file) {
-					menu.Add(text, [&] { EditFile(CacheFile(file)); });
+					menu.Add(text, [=] { EditFile(CacheFile(file)); });
 				};
 				auto AddGeneratedFile = [&](const char *text, const char *file, String content) {
-					menu.Add(text, [this, file, content] {
+					menu.Add(text, [this, text, file, content] {
 						String path = CacheFile(file);
 						Upp::SaveFile(path, content);
 						EditFile(path);
 					});
 				};
-				AddGeneratedFile("Chat instructions", "last_ai_instructions", GetAIInstructions());
+				AddGeneratedFile("Instructions", "last_ai_instructions", GetAIInstructions());
 				AddGeneratedFile("Source file map", "last_ai_file_map", GetAIFileMap());
 				AddGeneratedFile("Header summaries", "last_ai_summaries", GetAISummaries());
 				AddMenuFile("Last request", "last_ai_request");
 				AddMenuFile("Last result (Markdown)", "last_ai_result.md");
 				AddMenuFile("Last result (QTF before links)", "last_ai_result_qtf0");
 				AddMenuFile("Last result (QTF)", "last_ai_result_qtf");
+				menu.Add("Reapply results", [this] {
+					String raw = LoadFile(CacheFile("last_ai_result.md"));
+					if(raw.IsVoid()) {
+						Exclamation("No saved AI result to reapply");
+						return;
+					}
+					if(!ai_pane.GetParent())
+						AIPane();
+					ai_result = raw;
+					AIAppendOutput(AIResult());
+					SaveAIChat();
+				});
 			});
 	});
 	menu.Add("Setup", THISBACK(Setup))

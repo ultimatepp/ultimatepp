@@ -606,7 +606,8 @@ Rectf GetSVGBoundingBox(const char *svg)
 	return bb;
 }
 
-Image RenderSVGImage(Size sz, const char *svg, Event<String, String&> resloader, Color ink)
+Image RenderSVGImage(Size sz, const char *svg, Event<String, String&> resloader,
+                     Color ink, RGBA background)
 {
 	Rectf f = GetSVGBoundingBox(svg);
 	Sizef iszf = GetFitSize(f.GetSize(), Sizef(sz.cx, sz.cy) - 10.0);
@@ -615,16 +616,16 @@ Image RenderSVGImage(Size sz, const char *svg, Event<String, String&> resloader,
 		return Null;
 	ImageBuffer ib(isz);
 	BufferPainter sw(ib);
-	sw.Clear(White());
+	sw.Clear(background);
 	sw.Scale(min(isz.cx / f.GetWidth(), isz.cy / f.GetHeight()));
 	sw.Translate(-f.left, -f.top);
 	RenderSVG(sw, svg, resloader, ink);
 	return Image(ib);
 }
 
-Image RenderSVGImage(Size sz, const char *svg, Color ink)
+Image RenderSVGImage(Size sz, const char *svg, Color ink, RGBA background)
 {
-	return RenderSVGImage(sz, svg, Event<String, String&>(), ink);
+	return RenderSVGImage(sz, svg, Event<String, String&>(), ink, background);
 }
 
 bool IsSVG(const char *svg)

@@ -1,7 +1,45 @@
 #include "ide.h"
+#include <plugin/png/png.h>
 
 #define LDUMP(x)  // DUMP(x)
 #define LLOG(x)   // LOG(x)
+
+String ResolveAIFilePath(const String& path)
+{
+	for(String n : GetUppDirs()) {
+		String file = AppendFileName(n, path);
+		if(FileExists(file))
+			return file;
+	}
+	for(String n : GetUppDirs()) {
+		String file = AppendFileName(n, path);
+		if(DirectoryExists(GetFileFolder(file)))
+			return file;
+	}
+	return Null;
+}
+
+String ProcessPackageInstructions(const String& path, Event<String> resource)
+{
+	String text = LoadFile(path);
+	if(IsNull(text))
+		return Null;
+
+	String instructions;
+	StringStream input(text);
+	while(!input.IsEof()) {
+		String line = input.GetLine();
+		String directive = TrimLeft(line);
+		if(directive.TrimStart("#resources ") || directive.TrimStart("#resources\t")) {
+			String relative = TrimBoth(directive);
+			if(relative.GetCount())
+				resource(NormalizePath(AppendFileName(GetFileFolder(path), relative)));
+		}
+		else
+			instructions << line << "\n";
+	}
+	return instructions;
+}
 
 bool DocEditEnter::Key(dword key, int count)
 {
@@ -12,10 +50,6 @@ bool DocEditEnter::Key(dword key, int count)
 	return DocEdit::Key(findarg(key, K_CTRL|K_ENTER, K_ALT|K_ENTER, K_SHIFT|K_ENTER) >= 0 ? K_ENTER : key, count);
 }
 
-int Ide::GetCurrentModel() const
-{
-	return ai_model_provider;
-}
 
 bool Ide::AI_IDExists(const String& id)
 {
@@ -23,7 +57,7 @@ bool Ide::AI_IDExists(const String& id)
 		return false;
 
 	HttpRequest request;
-	if(GetCurrentModel() == GEMINI) {
+	if(ai_state.model_provider == GEMINI) {
 		if(!gemini_key.GetCount())
 			return false;
 		request.Url("https://generativelanguage.googleapis.com/v1beta/interactions/"
@@ -40,6 +74,12 @@ bool Ide::AI_IDExists(const String& id)
 }
 
 void Ide::AI_Start(const String& instructions, const String& prompt_, const String& prev_id)
+{
+	AI_Start(instructions, prompt_, prev_id, Vector<Image>());
+}
+
+void Ide::AI_Start(const String& instructions, const String& prompt_, const String& prev_id,
+                   const Vector<Image>& images)
 {
 #ifdef _DEBUG
 //	HttpRequest::Trace();
@@ -75,14 +115,33 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 	ai_http.NewRequest();
 	ai_http.Timeout(0);
 
+	Vector<String> image_data;
+	for(const Image& image : images)
+		if(!image.IsEmpty())
+			image_data.Add(Base64Encode(PNGEncoder().SaveString(image)));
+
 	Upp::Json request;
-	if(GetCurrentModel() == GEMINI) {
+	if(ai_state.model_provider == GEMINI) {
 		ai_http.Url("https://generativelanguage.googleapis.com/v1beta/interactions?key="
 		            + UrlEncode(gemini_key));
 
-		request("model", ai_model)
-		       ("system_instruction", instructions)
-		       ("input", prompt);
+		request("model", ai_state.model)
+		       ("system_instruction", instructions);
+
+		if(image_data.GetCount()) {
+			Upp::JsonArray input;
+			Upp::Json text_part("type", "text");
+			text_part("text", prompt);
+			input << text_part;
+			for(const String& data : image_data) {
+				Upp::Json image_part("type", "image");
+				image_part("data", data)("mime_type", "image/png");
+				input << image_part;
+			}
+			request("input", input);
+		}
+		else
+			request("input", prompt);
 
 		if(prev_id.GetCount())
 			request("previous_interaction_id", prev_id);
@@ -91,12 +150,31 @@ void Ide::AI_Start(const String& instructions, const String& prompt_, const Stri
 		ai_http.Url("https://api.openai.com/v1/responses")
 		       .Header("Authorization", "Bearer " + chatgpt_key);
 
-		request("model", ai_model)
+		request("model", ai_state.model)
 		       ("prompt_cache_key", "experimental_query")
 		       ("instructions", instructions)
-		       ("input", prompt)
 		       ("max_output_tokens", 100000)
 		       ("background", true);
+
+		if(image_data.GetCount()) {
+			Upp::JsonArray content;
+			Upp::Json text_part("type", "input_text");
+			text_part("text", prompt);
+			content << text_part;
+			for(const String& data : image_data) {
+				Upp::Json image_part("type", "input_image");
+				image_part("image_url", "data:image/png;base64," + data);
+				content << image_part;
+			}
+
+			Upp::Json message("role", "user");
+			message("content", content);
+			Upp::JsonArray input;
+			input << message;
+			request("input", input);
+		}
+		else
+			request("input", prompt);
 
 		if(prev_id.GetCount())
 			request("previous_response_id", prev_id);
@@ -138,7 +216,7 @@ bool Ide::AI_Do()
 	LDUMP(ai_responseText);
 	ai_responseJson = ParseJSON(ai_responseText);
 
-	bool gemini = GetCurrentModel() == GEMINI;
+	bool gemini = ai_state.model_provider == GEMINI;
 	ai_responseId = AsString(ai_responseJson["id"]);
 	ai_working = false;
 
@@ -225,7 +303,31 @@ String Ide::GetAISummaries()
 	String summaries = "*HEADER SUMMARIES*\n";
 	const Workspace& wspc = GetIdeWorkspace();
 	for(int i = 0; i < wspc.GetCount(); i++)
-		summaries << LoadFile(SourcePath(wspc[i], "ai/summary.ai.txt"));
+		summaries << LoadFile(SourcePath(wspc[i], "ai/summary.ai.txt")) << "\n";
+
+	Index<String> processed;
+	for(int i = 0; i < wspc.GetCount(); i++)
+		for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" })
+			ProcessPackageInstructions(SourcePath(wspc[i], name), [&](String directory) {
+				if(processed.Find(directory) < 0) {
+					processed.Add(directory);
+					String content = LoadFile(AppendFileName(directory, "resource-summary.ai.txt"));
+					if(IsNull(content)) {
+						VectorMap<String, Vector<String>> files;
+						String prefix = AppendFileName(directory, "");
+						FindAllPaths(directory, [&](const String& path) {
+							String relative = UnixPath(path.Mid(prefix.GetCount()));
+							files.GetAdd(GetFileFolder(relative)).Add("//" + relative);
+						});
+						for(const auto& folder : ~files)
+							content << Join(folder.value, ", ") << ":\n";
+					}
+					String alias = GetFileName(directory);
+					content.Replace("//", alias + '/');
+					if(content.GetCount())
+						summaries << "\n\n*RESOURCE DIRECTORY " << alias << "*\n" << content << "\n";
+				}
+			});
 	return summaries;
 }
 
@@ -240,8 +342,9 @@ String Ide::GetAIProjectInstructions() const
 	const Workspace& wspc = GetIdeWorkspace();
 	for(int i = 0; i < wspc.GetCount(); i++) {
 		const String& package = wspc[i];
-		for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" }) {
-			String text = LoadFile(SourcePath(package, name));
+		for(const char *name : { "instructions.ai.txt", "instructions.ai.md", "instructions.ai" }) {
+			String file = SourcePath(package, name);
+			String text = ProcessPackageInstructions(file, Null);
 			if(!IsNull(text) && text.GetCount())
 				instructions << "\n\n*PACKAGE INSTRUCTIONS (" << package << "/" << name << "):*\n" << text;
 		}
@@ -298,7 +401,6 @@ String Ide::general_instructions = R"(
 	You recieve a *HEADER SUMMARIES* - this is not the task, only resource to accomplish it.
 	You may receive a ⚡CURRENT_FILE marker identifying a file and either a cursor line or a line range.
 	You may recieve a ⚡CURRENT_PACKAGE marker identifying a directory that contains multiple source files.
-	If a ⚡ERRORS section is supplied, it contains the current IDE diagnostics.
 	When asked to "Fix errors", inspect the referenced source and address the supplied diagnostics, fixing root causes where possible. Provide edits using the normal patch format, and do not claim a diagnostic is fixed unless the changes address it. Without a ⚡ERRORS section, do not assume there are errors to fix.
 
 	1. Identify the task.
@@ -372,13 +474,11 @@ String Ide::general_instructions = R"(
     If `count` is 0, insert immediately before `line`; to append at EOF, use one line past the last line.
     For deletion, use `count` > 0 and an empty code block.
     For deletion patches, always include both fences around the empty code block and verify all patch fences are balanced.
-    For multiple edits, use one header and code block per contiguous edit.
-    Count against the original file, and list edits from highest line to lowest.
+    Do not use multiple edits for single file even if parts of files are not changed.
     Retrieve enough source to verify the line and count; do not guess.
-	For U++ topic documentation, `.tpp` is the editable source. `.tppi` is a compressed include variant automatically generated from `.tpp`; do not create or edit `.tppi` directly. Add or modify documentation in `.tpp` and let the normal build regenerate `.tppi`.
     Never use diff format. Use tabs for indentation
 
-	8. Always end every reply with a concise 🏷 summary line of the whole conversation, not just the last reply. 🏷 must be the first character on the line. Summary should have less than 60 characters.
+	8. Always end every reply with a concise 🏷 summary line of the whole conversation, not just the last reply. 🏷 must be the first character on the line. Summary should have less than 60 characters. Do not add summary to retrieval commands.
 
 	9. Before suggesting C++ code, check the enclosing scope for name hiding and verify the exact framework API. Prefer concise, idiomatic C++/U++ expressions over unnecessary scaffolding.
 
@@ -395,6 +495,9 @@ void Ide::AILog(const String& text)
 	s << "\n" << text;
 	ai_prompt <<= s;
 	ai_prompt.SetCursor(INT_MAX);
+
+	if(ai_log_to_output)
+		AIAppendOutput("[1 \1" + text + "\1&]", false);
 }
 
 bool Ide::AI_DoMore()
@@ -413,18 +516,45 @@ bool Ide::AI_DoMore(const String& instructions)
 		}
 		if(q >= 0) {
 			String path = ai_result.Mid(q);
-			for(const char *delim : { "\n", "⚡" }) {
+			for(const char *delim : { "\n", "⚡", "🔖", "🏷" }) {
 				int q = path.Find(delim);
 				if(q >= 0)
 					path.Trim(q);
 			}
 			LLOG("GET FILE " << path);
-			if(path.Find("../") < 0 && path.Find("..\\") < 0) { // do not allow 'escaping' the sandbox by using ..
-				String code;
-				for(String n : GetUppDirs()) {
-					FileIn in(n + "/" + path);
+			String code = "!FILE DOES NOT EXIST!";
+			if(path.Find("../") < 0 && path.Find("..\\") < 0) { // do not allow escaping the sandbox
+				Vector<String> files;
+				bool resource_alias = false;
+				String resource_dir;
+				int slash = path.Find('/');
+				if(slash > 0) {
+					String alias = path.Mid(0, slash);
+					const Workspace& workspace = GetIdeWorkspace();
+					for(int i = 0; i < workspace.GetCount(); i++)
+						for(const char *name : { "instructions.ai.txt", "instructions.as.md", "instructions.ai" }) {
+							String instruction_file = SourcePath(workspace[i], name);
+							ProcessPackageInstructions(instruction_file, [&](String dir) {
+								if(DirectoryExists(dir) && GetFileName(dir) == alias) {
+									resource_alias = true;
+									resource_dir = dir;
+								}
+							});
+						}
+				}
+				if(resource_alias) {
+					String relative = path.Mid(slash + 1);
+					if(!IsFullPath(relative) && relative.Find("..") < 0)
+						files.Add(AppendFileName(resource_dir, relative));
+				}
+				else
+					for(String n : GetUppDirs())
+						files.Add(n + "/" + path);
+
+				for(const String& filename : files) {
+					FileIn in(filename);
 					if(in) {
-						code << "TIME: " << Time(in.GetTime()) << "\n";
+						code = "TIME: " << Time(in.GetTime()) << "\n";
 						if(!stamp) {
 							String raw;
 							int ii = 0;
@@ -437,16 +567,17 @@ bool Ide::AI_DoMore(const String& instructions)
 							ai_file.RemoveKey(path);
 							ai_file.Add(path, ZstdCompress(raw));
 						}
-						AILog((stamp ? "GET_TIME " : "GET ") + path);
-						AI_Start(instructions, code, ai_responseId);
-						return false;
+						break;
 					}
 				}
 			}
+			AILog((stamp ? "GET_TIME " : "GET ") + path);
+			AI_Start(instructions, code, ai_responseId);
+			return false;
 		}
 
 		if(IsNull(ai_error))
-			ai_prev = ai_responseId;
+			ai_state.prev_id = ai_responseId;
 		return true;
 	}
 
@@ -479,7 +610,7 @@ void Ide::AIPrompt2(const String& prompt)
 {
 	SaveFile();
 	String p;
-	if(IsNull(ai_prev))
+	if(IsNull(ai_state.prev_id))
 		p << GetAIFileMap() << GetAISummaries();
 	p << prompt;
 	String n = GetPathNest(editfile);
@@ -502,7 +633,7 @@ void Ide::AIPrompt2(const String& prompt)
 
 	ai_processing_prompt = true;
 	ai_request_start_ms = msecs();
-	AI_Start(GetAIInstructions(), p, ai_prev);
+	AI_Start(GetAIInstructions(), p, ai_state.prev_id);
 	ai_prompt.SetReadOnly();
 	ai_cancel.Show();
 	ai_animation.Show();
@@ -566,7 +697,7 @@ String Ide::AIResult()
 	String preferences;
 	auto FindMarker = [&](const char *marker) {
 		int q = ai_result.Find(marker);
-		return q > 0 ? ai_result[q - 1] == '\n' ? q : -1 : q;
+		return q > 0 ? ai_result[q - 1] != '\"' ? q : -1 : q;
 	};
 	for(;;) {
 		static String preferences_marker("🔖");
@@ -602,6 +733,17 @@ String Ide::AIResult()
 	};
 
 	VectorMap<String, Vector<FilePatch>> patches;
+	
+	auto IsLineStart = [&](int pos) {
+		while(pos > 0) {
+			int c = ai_result[--pos];
+			if(c == '\n')
+				return true;
+			if(c != ' ' && c != '\t')
+				return false;
+		}
+		return true;
+	};
 
 	for(;;) {
 		static String file("🖹");
@@ -611,8 +753,15 @@ String Ide::AIResult()
 			if(e >= 0) {
 				int c1 = ai_result.Find("```", e);
 				if(c1 >= 0) {
-					int c2 = ai_result.FindAfter("```", c1 + 3);
-					if(c2 >= 0) {
+					int c2 = c1 + 3;
+					for(;;) {
+						c2 = ai_result.Find("```", c2);
+						if(c2 < 0 || IsLineStart(c2))
+							break;
+						c2 += 3; // ``` was part of code, e.g. s = "```";
+					}
+					if(IsLineStart(c2) && c2 >= 0) {
+						c2 += 3;
 						String path = ai_result.Mid(q, e - q);
 						int li = path.Find(':');
 						if(li >= 0) {
@@ -692,37 +841,34 @@ String Ide::AIResult()
 		qtf.Remove(l, h + fix.GetCount() - l);
 		qtf.Insert(l, " [^!" + link + "^ 🔨FIX]");
 	}
-	ai_prev = ai_responseId;
+	ai_state.prev_id = ai_responseId;
 	if(patches.GetCount()) {
-		String patched_files;
 		String error;
 		String apply_all_bundle;
+		String eol =
+	#ifdef PLATFORM_WIN32
+			"\r\n";
+	#else
+			"\n";
+	#endif
+		int generated_count = 0;
+		String names;
 		for(const auto& m : ~patches) {
 			int q = ai_file.Find(m.key);
 			Vector<String> file;
 			if(q >= 0)
 				file = Split(ZstdDecompress(ai_file[q]), '\n', false);
 			else {
-				if(IsFullPath(m.key) || m.key.Find("..") >= 0) {
-					error = "Invalid new-file path";
-					break;
-				}
 				bool can_create = false;
 				for(String n : GetUppDirs()) {
-					String orig = n + "/" + m.key;
-					if(FileExists(orig)) {
-						error = "Original content missing";
+					String orig = AppendFileName(n, m.key);
+					if(DirectoryExists(GetFileFolder(orig))) {
+						can_create = true;
 						break;
 					}
-					if(DirectoryExists(GetFileFolder(orig)))
-						can_create = true;
 				}
-				if(error.GetCount())
-					break;
-				if(!can_create) {
-					error = "Target directory not found";
-					break;
-				}
+				if(IsFullPath(m.key) || m.key.Find("..") >= 0 || !can_create)
+					error = "Invalid new-file path";
 			}
 			Sort(m.value, [](const auto& a, const auto& b) {
 				return a.line > b.line;
@@ -738,21 +884,20 @@ String Ide::AIResult()
 			if(error.GetCount())
 				qtf << "[@m \1" << m.key << "]:\1 [@r " << error << "]";
 			else {
-				String hn = AsString(Uuid::Create());
-				Upp::SaveFile(CacheFile(hn), Join(file,
-				#ifdef PLATFORM_WIN32
-					"\r\n"
-				#else
-					"\n"
-				#endif
-				));
-				String lnk = m.key + ":" + hn;
-				qtf << "✧ [^$" << lnk << "^ \1" << m.key << "\1]&";
-				MergeWith(apply_all_bundle, "|", lnk);
+				String cache_id = AsString(Uuid::Create());
+				Upp::SaveFile(CacheFile(cache_id), Join(file, eol));
+				MergeWith(apply_all_bundle, "|", m.key + ":" + cache_id);
+				generated_count++;
+				if(generated_count <= 5)
+					MergeWith(names, ", ", m.key);
 			}
 		}
-		if(apply_all_bundle.GetCount())
-			qtf << "⯌ [^&" << apply_all_bundle << "^ `[apply all`]]&";
+		if(generated_count) {
+			qtf << "[2 ✧[^&" << apply_all_bundle << "^ \1" << names << "\1";
+			if(generated_count > 5)
+				qtf << " and " << generated_count - 5 << " more";
+			qtf << "&&]]";
+		}
 	}
 	if(preferences.GetCount())
 		qtf << "[1@b `[Programming preferences file updated`]&]";
@@ -813,6 +958,180 @@ void Ide::AIAppendOutput(const String& qtf, bool verbs, bool scroll_end)
 		ai_output.ScrollEnd();
 }
 
+struct AIDiffDlg : TopWindow {
+	struct Entry : Moveable<Entry> {
+		String path;
+		String target;
+		String original;
+		String generated;
+		bool   is_new = false;
+	};
+
+	Vector<Entry> entry;
+	FrameLeft<StaticRect> left;
+	ArrayCtrl files;
+	TextDiffCtrl diff;
+	Button apply_file;
+	Button apply_all;
+
+	void ShowFile()
+	{
+		int i = files.GetCursor();
+		if(i >= 0 && i < entry.GetCount())
+			diff.Set(entry[i].original, entry[i].generated);
+	}
+
+	bool AddToPackage0(const Entry& e)
+	{
+		Ide *ide = TheIde();
+		if(!ide)
+			return false;
+
+		String target = NormalizePath(e.target);
+		const Workspace& workspace = ide->IdeWorkspace();
+		for(int i = 0; i < workspace.GetCount(); i++) {
+			const String& package_name = workspace[i];
+			const Package& pkg = workspace.GetPackage(i);
+			for(const Package::File& f : pkg.file)
+				if(PathIsEqual(NormalizePath(SourcePath(package_name, f)), target))
+					return true;
+		}
+		String package;
+		String relative;
+		String target_dir = GetFileFolder(target);
+		for(int i = 0; i < workspace.GetCount(); i++) {
+			String package_dir = NormalizePath(PackageDirectory(workspace[i]));
+			if(!package_dir.IsEmpty() && PathIsEqual(package_dir, target_dir)) {
+				package = workspace[i];
+				relative = GetFileName(target);
+				break;
+			}
+		}
+
+		if(IsNull(package))
+			return false;
+
+		if(ide->actualpackage == package) {
+			ide->actual.file.Add() = relative;
+			ide->SaveLoadPackage();
+			return true;
+		}
+
+		ide->SavePackage();
+		Package pkg;
+		String package_file = PackageFile(package);
+		if(!pkg.Load(package_file))
+			return false;
+
+		pkg.file.Add() = relative;
+		if(!pkg.Save(package_file))
+			return false;
+
+		InvalidatePackageCache();
+		ide->SaveLoadPackage();
+		return true;
+	}
+
+	bool AddToPackage(const Entry& e)
+	{
+		if(AddToPackage0(e))
+			return true;
+
+		Exclamation("Could not add " + e.path +
+		            " to its package.&The file was saved, but may not be included in the package.");
+		return false;
+	}
+
+	void Apply()
+	{
+		int i = files.GetCursor();
+		if(i < 0 || i >= entry.GetCount())
+			return;
+
+		Entry& e = entry[i];
+		String content;
+		if(diff.right.IsSelection())
+			content = diff.Merge(true, HasCrs(e.target));
+		else {
+			if(!PromptYesNo("Do you want to overwrite&[* \1" + e.target + "\1] ?"))
+				return;
+			content = e.generated;
+		}
+
+		if(!SaveFile(e.target, content)) {
+			Exclamation("Could not save file&[* \1" + e.target + "\1]");
+			return;
+		}
+
+		e.original = content;
+		diff.Set(e.original, e.generated);
+		AddToPackage(e);
+	}
+
+	void ApplyAll()
+	{
+		if(!entry.GetCount() ||
+		   !PromptYesNo(String() << "Apply all files (" << entry.GetCount() << ") directly?&"
+		                         "This overwrites the target files."))
+			return;
+
+		for(Entry& e : entry) {
+			if(!SaveFile(e.target, e.generated)) {
+				Exclamation("Failed to write " + e.path +
+				            ".&Some files may already have been applied.");
+				ShowFile();
+				return;
+			}
+			if(!AddToPackage(e)) {
+				ShowFile();
+				return;
+			}
+			e.original = e.generated;
+		}
+		ShowFile();
+		Close();
+	}
+
+	AIDiffDlg(const VectorMap<String, String>& generated, const char *lbl)
+	{
+		Title(lbl);
+		Sizeable().Zoomable();
+		
+		SetRect(GetWorkArea().Deflated(DPI(100)));
+
+		Add(diff.SizePos());
+		left.Width(Zx(150));
+		diff.AddFrame(left);
+		apply_file.SetLabel("Apply file");
+		apply_file << [this] { Apply(); };
+		left << apply_file.HSizePos().TopPos(0, Zx(24));
+
+		apply_all.SetLabel("Apply all");
+		apply_all << [this] { ApplyAll(); };
+		left << apply_all.HSizePos().TopPos(Zx(24) + DPI(2), Zx(24));
+
+		files.NoHeader().AddColumn();
+		left << files.HSizePos().VSizePos(2 * Zx(24) + DPI(4), 0);
+
+		files.WhenSel << [this] { ShowFile(); };
+
+		for(const auto& m : ~generated) {
+			Entry& e = entry.Add();
+			e.path = m.key;
+			e.target = ResolveAIFilePath(e.path);
+			e.original = LoadFile(e.target);
+			e.generated = m.value;
+			files.Add(e.path);
+		}
+
+		apply_all.Enable(entry.GetCount());
+		if(entry.GetCount()) {
+			files.SetCursor(0);
+			ShowFile();
+		}
+	}
+};
+
 void Ide::AILink(const String& link)
 {
 	if(*link == '#') {
@@ -843,12 +1162,11 @@ void Ide::AILink(const String& link)
 		if(q < 0)
 			return;
 
-		SaveAIChat();
 		ai_qtf.Trim(q);
 		ai_qtf << "&&";
 		ai_chat_id = AsString(Uuid::Create());
 		ai_label = "Forked AI Chat";
-		ai_prev = response_id;
+		ai_state.prev_id = response_id;
 		AIAppendOutput(Null);
 		ai_prompt <<= Null;
 		SaveAIChat();
@@ -860,99 +1178,32 @@ void Ide::AILink(const String& link)
 		VectorMap<String, String> files;
 		for(String f : Split(link.Mid(1), '|')) {
 			String path, cache_id;
-			if(!SplitTo(f, ':', path, cache_id)) {
-				Exclamation("Internal error.");
+			if(!SplitTo(f, ':', path, cache_id) ||
+			   IsFullPath(path) || path.Find("..") >= 0 ||
+			   !cache_id.GetCount() || IsFullPath(cache_id) || cache_id.Find("..") >= 0) {
+				Exclamation("Invalid AI diff data.");
 				return;
 			}
-			
+
 			String content = LoadFile(CacheFile(cache_id));
 			if(content.IsVoid()) {
 				Exclamation("Generated file content expired.");
 				return;
 			}
-			
-			if(IsFullPath(path) || path.Find("..") >= 0 ||
-			   !cache_id.GetCount() || IsFullPath(cache_id) || cache_id.Find("..") >= 0) {
-			    Exclamation("Invalid file path in apply-all data");
-				return;
-			}
-
-			String target;
-			for(String n : GetUppDirs()) {
-				String orig = n + "/" + path;
-				if(FileExists(orig)) {
-					target = orig;
-					break;
-				}
-			}
-			if(!target.GetCount())
-				for(String n : GetUppDirs()) {
-					String orig = n + "/" + path;
-					if(DirectoryExists(GetFileFolder(orig))) {
-						target = orig;
-						break;
-					}
-				}
-
-			if(!target.GetCount()) {
+			if(ResolveAIFilePath(path).IsEmpty()) {
 				Exclamation("Target directory not found for " + path);
 				return;
 			}
-
-			files.GetAdd(target) = content;
+			files.GetAdd(path) = content;
 		}
 
 		if(!files.GetCount()) {
-			Exclamation("No generated files to apply");
+			Exclamation("No generated files to compare.");
 			return;
 		}
 
-		if(!PromptYesNo(String() << "Apply all files (" << files.GetCount() << ") directly?&"
-		                "This overwrites the target files."))
-			return;
-
-		for(int i = 0; i < files.GetCount(); i++)
-			if(!Upp::SaveFile(files.GetKey(i), files[i])) {
-				Exclamation("Failed to write " + files.GetKey(i) +
-				            ".&Some files may already have been applied.");
-				return;
-			}
-		return;
-	}
-	if(*link == '$') {
-		String path;
-		String hash;
-		if(!SplitTo(link.Mid(1), ':', path, hash))
-			return;
-		if(IsFullPath(path) || path.Find("..") >= 0) {
-			Exclamation("Invalid AI patch path");
-			return;
-		}
-		String slop = CacheFile(hash);
-		if(!FileExists(slop)) {
-			Exclamation("Fix not found - expired?");
-			return;
-		}
-		for(String n : GetUppDirs()) {
-			String orig = n + "/" + path;
-			bool eg = FileExists(orig);
-			if(FileExists(orig) || DirectoryExists(GetFileFolder(orig))) {
-				static FileSel dummy;
-			    FileDiff& dlg = CreateNewWindow<FileDiff>(dummy);
-			    dlg.Set(orig, slop);
-			    String title;
-			    dlg.r <<= (eg ? "AI generated code"
-			                  : "AI generated code (new file)");
-			    dlg.r.Disable();
-			    dlg.diff.indent <<= false;
-			    dlg.diff.indent << [=, &dlg] { dlg.diff.Set(path, slop); };
-				dlg.Title("AI");
-				dlg.Icon(IdeImg::DiffClip());
-			    dlg.OpenMain();
-				return;
-			}
-		}
-		Exclamation("Original file not found: \1" + path);
+		AIDiffDlg& dlg = CreateNewWindow<AIDiffDlg>(files, ai_label);
+		dlg.OpenMain();
 		return;
 	}
 	String f;
@@ -979,7 +1230,7 @@ void Ide::SerializeAIChat(Stream& s)
 	String text;
 	if(s.IsStoring())
 		text = FastCompress(ai_qtf);
-	s % ai_prev % ai_file % text;
+	s % ai_state.prev_id % ai_file % text;
 	if(s.IsLoading())
 		ai_qtf = FastDecompress(text);
 	s.Magic();
@@ -1006,11 +1257,12 @@ void Ide::AINew()
 	SetAILabel();
 	ai_working = false;
 	ai_processing_prompt = false;
-	ai_prev = ai_qtf = Null;
+	ai_state.prev_id = ai_qtf = Null;
 	ai_file.Clear();
 	ai_chat_id = AsString(Uuid::Create());
 	AIAppendOutput(Null);
 	ai_prompt <<= Null;
+	ai_prompt.SetFocus();
 }
 
 String AiChatFilename(const String& id)
@@ -1020,7 +1272,7 @@ String AiChatFilename(const String& id)
 
 void Ide::SaveAIChat()
 {
-	if(IsNull(ai_chat_id) || IsNull(ai_prev))
+	if(IsNull(ai_chat_id) || IsNull(ai_state.prev_id))
 		return;
 	FileOut out(AiChatFilename(ai_chat_id));
 	SerializeAIChat(out);
@@ -1052,8 +1304,6 @@ void Ide::AILoadList()
 	Sort(chats, [](const auto& a, const auto& b) {
 		return a.a > b.a;
 	});
-	if(chats.GetCount() > 100)
-		chats.Trim(100);
 	for(const auto& ch : chats) {
 		String p = ch.b;
 		String id = GetFileTitle(p);
@@ -1071,12 +1321,12 @@ void Ide::AILoadList()
 			}
 			if(label.GetCount())
 				ai_list.Add(id, label);
+			if(ai_list.GetCount() >= 100)
+				break;
 		}
 	}
 	SetAILabel();
 }
-
-
 
 void Ide::AIList()
 {

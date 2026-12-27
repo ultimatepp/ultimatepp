@@ -1397,21 +1397,23 @@ public:
 	void     SaveAIChat();
 	bool     LoadAIChat(const String& id);
 	void     AILoadList();
-	int      GetCurrentModel() const;
 	bool     AI_IDExists(const String& id);
 
 	bool                      ai_diagnostics = false;
+	bool                      ai_log_to_output = false;
 	bool                      ai_fix_errors_shown = false;
 	String                    chatgpt_key;
 	String                    gemini_key;
 	
-	String                    ai_model = "gpt-6-luna";
-	int                       ai_model_provider = CHATGPT;
+	struct AIState {
+		String prev_id;
+		String model = "gpt-6-luna";
+		int model_provider = CHATGPT;
+	} ai_state;
 
 	String                    ai_chat_id;
 	bool                      ai_chat_open = false;
 	String                    ai_label;
-	String                    ai_prev;
 	String                    ai_qtf;
 	VectorMap<String, String> ai_file; // the last version uploaded to LLM by GET
 
@@ -1447,11 +1449,15 @@ public:
 	int64       ai_total_gemini_reasoning = 0;
 
 	void        AI_Start(const String& instructions, const String& prompt, const String& prev_id);
+	void        AI_Start(const String& instructions, const String& prompt, const String& prev_id,
+	                    const Vector<Image>& images);
 	bool        AI_Do();
 	bool        AI_DoMore(const String& instructions);
 	bool        AI_DoMore();
 	void        AILog(const String& text);
 	void        AI(const String& instructions, const String& prompt, const String& prev_id, Progress& pi);
+	void        AI(const String& instructions, const String& prompt, const String& prev_id,
+	               const Vector<Image>& images, Progress& pi);
 
 	typedef   Ide CLASSNAME;
 
