@@ -1,4 +1,4 @@
-description "JPEG image file format\\3770,128,128\377";
+description "JPEG image file format\3770,128,128";
 
 options(BUILDER_OPTION) NOWARNINGS;
 
