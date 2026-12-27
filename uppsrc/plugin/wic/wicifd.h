@@ -92,11 +92,14 @@ public:
 			return false;
 		if(W16(2) != 42)
 			return false;
-		int off = (int)W32(4);
+		dword offset = W32(4);
 		int guard = 0;
-		while(off && off + 2 <= len && guard++ < 256) {
+		while(offset && guard++ < 256) {
+			if(offset > (dword)(len - 2))
+				break;
+			int off = (int)offset;
 			int n = W16(off);
-			int eend = off + 2 + n * 12 + 4;
+			int64 eend = (int64)off + 2 + (int64)n * 12 + 4;
 			if(eend > len)
 				break;
 			Array<WicIFDTag> ifd;
@@ -152,7 +155,7 @@ public:
 				ifd.Add(t);
 			}
 			ifds.Add(pick(ifd));
-			off = (int)W32(off + 2 + n * 12);
+			offset = W32((int)eend - 4);
 		}
 		return ifds.GetCount() > 0;
 	}

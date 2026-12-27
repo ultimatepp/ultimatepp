@@ -150,7 +150,7 @@ public:
 		if(factory)
 			return;
 		HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-		cominit = hr == S_OK;
+		cominit = SUCCEEDED(hr);
 		if(FAILED(hr) && hr != RPC_E_CHANGED_MODE && hr != S_FALSE)
 			return;
 		// mingw headers DEFINE_GUID the IIDs (localized by initguid.h), while
@@ -813,7 +813,7 @@ bool WICRaster::Data::DecodeFrame(int page)
 static Value sPropToValue(const PROPVARIANT& v)
 {
 	switch(v.vt) {
-	case VT_I1:  return (int)v.iVal;
+	case VT_I1:  return (int)v.cVal;
 	case VT_I2:  return (int)v.iVal;
 	case VT_UI1: case VT_UI2: return (int)v.uiVal;
 	case VT_I4:  return (int)v.lVal;
@@ -841,7 +841,7 @@ static Value sPropToValue(const PROPVARIANT& v)
 	Vector<Value> va;
 	ULONG n = v.cadbl.cElems;   // cElems layout is identical for all CA* unions
 	switch(v.vt & ~VT_VECTOR) {
-	case VT_I1:  for(ULONG i = 0; i < n; i++) va.Add((int)v.cai.pElems[i]); break;
+	case VT_I1:  for(ULONG i = 0; i < n; i++) va.Add((int)v.cac.pElems[i]); break;
 	case VT_UI1: for(ULONG i = 0; i < n; i++) va.Add((int)v.caub.pElems[i]); break;
 	case VT_I2:  for(ULONG i = 0; i < n; i++) va.Add((int)v.cai.pElems[i]); break;
 	case VT_UI2: for(ULONG i = 0; i < n; i++) va.Add((int)v.caui.pElems[i]); break;
@@ -2279,7 +2279,16 @@ void WICStreamEncoder::Start(Size sz_)
 	d->sz = sz_;
 	d->stream = &GetStream();
 	d->comment = comment;   // Data::Commit reads its own copy (GIF comment ext)
-	d->buf.Alloc(sz_.cx * sz_.cy * 4);
+	if(sz_.cx <= 0 || sz_.cy <= 0) {
+		WICTRACE("size", E_INVALIDARG);
+		return;
+	}
+	int64 pixels = (int64)sz_.cx * sz_.cy;
+	if(pixels > INT_MAX / 4) {
+		WICTRACE("size", E_INVALIDARG);
+		return;
+	}
+	d->buf.Alloc((int)(pixels * 4));
 
 	// TIFF indexed bpp (TIFEncoder contract) and BMP indexed bpp/16->24
 	// (BMPEncoder contract): rows arrive already packed
