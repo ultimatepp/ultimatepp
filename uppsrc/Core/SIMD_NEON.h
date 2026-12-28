@@ -1,5 +1,3 @@
-#include <arm_neon.h>
-
 force_inline
 uint64 cmask16__(int16x8_t mask) {
 	uint8x8_t res = vshrn_n_u16(vreinterpretq_u16_s16(mask), 4);

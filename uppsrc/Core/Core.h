@@ -271,6 +271,10 @@ namespace std {
 // #define atof @ // atof is broken, as it depends on setlocale - might want ',' instead of '.' breaking a lot of code
 // Use Atof instead which is fixed with '.'
 
+#ifdef CPU_NEON
+#include <arm_neon.h>
+#endif
+
 namespace Upp {
 
 #ifndef flagNODEPRECATED // Using deprecated features produces error
