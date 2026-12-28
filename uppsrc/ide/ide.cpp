@@ -206,8 +206,10 @@ void Ide::SetMain(const String& package)
 	if(!LoadAIChat(ai_chat_id))
 		AINew();
 	AILoadList();
-	if(ai_chat_open)
+	if(ai_chat_open) {
 		IdeSetRight(ai_pane);
+		ai_output.ScrollEnd();
+	}
 }
 
 void Ide::Exit()
