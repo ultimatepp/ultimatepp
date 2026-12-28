@@ -1,0 +1,17 @@
+uses
+	CtrlLib,
+	plugin/png,
+	plugin/jpg,
+	plugin/gif,
+	plugin/tif,
+	plugin/bmp;
+
+uses(WIN32) plugin/wic;
+
+file
+	WICTest.cpp;
+
+mainconfig
+	"" = "GUI",
+	"" = "GUI WIC";
+
