@@ -1,3 +1,5 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
+
 #include <png.h>
 
 #include <Draw/Draw.h>
@@ -72,6 +74,7 @@ public:
 	RasterFormat fmt;
 	RGBA         palette[256];
 	int          out_bpp;
+	int          palette_count;
 	int          row_bytes;
 	Vector<byte> preimage;
 	Buffer<png_bytep> row_pointers;
@@ -86,6 +89,7 @@ PNGRaster::Data::Data()
 {
 	png_ptr = NULL;
 	info_ptr = NULL;
+	palette_count = 0;
 }
 
 PNGRaster::Data::~Data()
@@ -140,7 +144,7 @@ bool PNGRaster::Create()
 	data->size.cx = width;
 	data->size.cy = height;
 	data->info.bpp = bit_depth;
-	data->info.colors = (bit_depth < 8 ? 1 << bit_depth : 0);
+	data->info.colors = (color_type & PNG_COLOR_MASK_PALETTE ? 1 << bit_depth : 0);
 	data->info.hotspot = Point(0, 0);
 	data->info.kind = IMAGE_OPAQUE;
 
@@ -167,6 +171,9 @@ bool PNGRaster::Create()
 		if(color_type == PNG_COLOR_TYPE_RGB_ALPHA)
 			data->out_bpp = 32;
 	}
+
+	if(color_type == PNG_COLOR_TYPE_RGB || color_type == PNG_COLOR_TYPE_RGB_ALPHA)
+		data->info.bpp = data->out_bpp;   // GETINFO FIX: truecolor reported 8 (raw bit_depth)
 
 	if(color_type & PNG_COLOR_MASK_ALPHA)
 		data->info.kind = IMAGE_ALPHA;
@@ -203,6 +210,8 @@ bool PNGRaster::Create()
 		Premultiply(data->palette, data->palette, pal_count);
 		if(trans_alpha)
 			data->info.kind = IMAGE_ALPHA;
+
+		data->palette_count = pal_count;   // GETINFO FIX: expose real palette count
 
 	}
 	else if(!(color_type & PNG_COLOR_MASK_COLOR)) { // grayscale
@@ -251,6 +260,15 @@ Size PNGRaster::GetSize()
 Raster::Info PNGRaster::GetInfo()
 {
 	return data ? data->info : Raster::Info();
+}
+
+int PNGRaster::GetPaletteCount()
+{
+	// GETINFO FIX: base StreamRaster returns 0, hiding the palette from
+	// apps that query it (suite: pal=0 exp 256/256 on indexed PNGs).
+	// Grayscale keeps count 0 - matches WIC convention (tgray row pins
+	// colors=0/pal=0 as correct).
+	return data ? data->palette_count : 0;
 }
 
 Raster::Line PNGRaster::GetLine(int line)
@@ -514,3 +532,5 @@ INITIALIZER(PNGRaster) {
 }
 
 }
+
+#endif

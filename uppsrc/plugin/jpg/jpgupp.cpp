@@ -1,8 +1,10 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
+
 #include <Draw/Draw.h>
+
 #include <setjmp.h>
 #include <jerror.h>
 #include <jpeglib.h>
-//#include <turbojpeg.h>
 
 #include "jpg.h"
 
@@ -32,6 +34,8 @@ enum {
 	EXIF_UNDEFINED =  7, // An 8-bit byte that can take any value depending on the field definition
 	EXIF_SLONG     =  9, // A 32-bit (4-byte) signed integer (2's complement notation)
 	EXIF_SRATIONAL = 10, // Two SLONGs. The first SLONG is the numerator and the second SLONG is the denominator
+	EXIF_FLOAT      = 11, // IEEE 4-byte float
+	EXIF_DOUBLE     = 12, // IEEE 8-byte double
 };
 
 struct jpg_stream_destination_mgr
@@ -205,11 +209,12 @@ public:
 private:
 	bool Init();
 
-	int     Exif16(const char *s, const char *end) { return s + 2 < end ? exif_big_endian ? Peek16be(s) : Peek16le(s) : 0; }
-	int     Exif32(const char *s, const char *end) { return s + 4 < end ? exif_big_endian ? Peek32be(s) : Peek32le(s) : 0; }
+	int     Exif16(const char *s, const char *end) { return s + 2 <= end ? exif_big_endian ? Peek16be(s) : Peek16le(s) : 0; }
+	int     Exif32(const char *s, const char *end) { return s + 4 <= end ? exif_big_endian ? Peek32be(s) : Peek32le(s) : 0; }
 	double  ExifF5(const char *s, const char *end);
 
-	enum IFD_TYPE { BASE_IFD, GPS_IFD };
+	enum IFD_TYPE { BASE_IFD, EXIF_IFD, GPS_IFD };
+	void ExifEmit(const char *end, const char *data, int fmt, int count, String key);
 	int  ExifDir(const char *begin, const char *end, int offset, IFD_TYPE type);
 
 private:
@@ -315,6 +320,81 @@ double JPGRaster::Data::ExifF5(const char *s, const char *end)
 	return num / (double)(den ? den : 1);
 }
 
+// Raw metadata emitter (task 47c, vocabulary policy): store what the file
+// stores, typed, without derivation. SHORT/LONG -> int (SRATIONals aside,
+// negative LONGs exceed int range only in pathological files); ASCII ->
+// NUL-trimmed String; RATIONAL/SRATIONAL -> FLAT ValueArray {n1,d1,...}
+// (consumer reduces); FLOAT/DOUBLE -> double; UNDEFINED/BYTE -> raw bytes.
+// Prefixed keys are decimal for tiff:/gps:, hex for exif: (each namespace
+// follows its own spec's convention).
+void JPGRaster::Data::ExifEmit(const char *end, const char *data, int fmt,
+                               int count, String key)
+{
+	switch(fmt) {
+	case EXIF_SHORT:
+	case EXIF_LONG:
+	case EXIF_SLONG: {
+		int isz = (fmt == EXIF_SHORT) ? 2 : 4;
+		if(count == 1)
+			metadata.Add(key, fmt == EXIF_SHORT ? Exif16(data, end) : Exif32(data, end));
+		else {
+			ValueArray iv;
+			for(int i = 0; i < count; i++)
+				iv.Add(fmt == EXIF_SHORT ? Exif16(data + isz * i, end)
+				                         : Exif32(data + isz * i, end));
+			metadata.Add(key, iv);
+		}
+		break;
+	}
+	case EXIF_ASCII: {
+		String s;
+		const char *e = min(end, data + count);
+		while(s.GetCount() < count && data < e && *data)
+			s.Cat(*data++);
+		metadata.Add(key, s);
+		break;
+	}
+	case EXIF_RATIONAL:
+	case EXIF_SRATIONAL: {
+		ValueArray va;
+		for(int i = 0; i < 2 * count; i++)
+			va.Add(Exif32(data + 4 * i, end));
+		metadata.Add(key, va);
+		break;
+	}
+	case EXIF_FLOAT:
+	case EXIF_DOUBLE: {
+		int sz = (fmt == EXIF_DOUBLE) ? 8 : 4;
+		ValueArray va;
+		for(int i = 0; i < count; i++) {
+			const char *p = data + sz * i;
+			dword raw = Exif32(p, end);
+			double v;
+			if(fmt == EXIF_DOUBLE) {
+				// assemble 64-bit IEEE big/little-endian
+				union { dword u[2]; double d; } conv;
+				conv.u[0] = exif_big_endian ? Peek32le(p) : Peek32be(p);
+				conv.u[1] = exif_big_endian ? Peek32le(p + 4) : Peek32be(p + 4);
+				v = conv.d;
+			}
+			else {
+				union { dword u; float f; } conv;
+				conv.u = raw;
+				v = conv.f;
+			}
+			va.Add(v);
+		}
+		metadata.Add(key, count == 1 ? Value(va[0]) : Value(va));
+		break;
+	}
+	default: {   // EXIF_UNDEFINED, BYTE, anything exotic: raw bytes
+		int len = min((int)(end - data), count);
+		metadata.Add(key, String(data, max(len, 0)));
+		break;
+	}
+	}
+}
+
 int JPGRaster::Data::ExifDir(const char *begin, const char *end, int offset, IFD_TYPE type)
 {
 	if(offset < 0 || begin + offset > end)
@@ -368,12 +448,22 @@ int JPGRaster::Data::ExifDir(const char *begin, const char *end, int offset, IFD
 			F5(0x011b, "YResolution");
 			I16(0x0128, "ResolutionUnit");
 			
-			if(tag == 0x8825 && data + 20 < end) {
+			if((tag == 0x8825 || tag == 0x8769) && data + 20 < end) {
 				int offset = Exif32(data, end);
-				ExifDir(begin, end, offset, GPS_IFD);
+				ExifDir(begin, end, offset, tag == 0x8825 ? GPS_IFD : EXIF_IFD);
 			}
 		}
+		else if(type == EXIF_IFD) {
+			// Vocabulary exif:<n> in HEX (EXIF spec convention) + the two
+			// friendly sub-IFD keys (legacy freeze; closes the old task-42
+			// gap: DateTimeOriginal/Digitized from the real sub-IFD).
+			ExifEmit(end, data, fmt, count, Format("exif:%x", tag));
+			Text20(0x9003, "DateTimeOriginal");
+			Text20(0x9004, "DateTimeDigitized");
+		}
 		else if(type == GPS_IFD) {
+			ExifEmit(end, data, fmt, count, Format("gps:%d", tag));
+
 			if((tag == 2 || tag == 4) && fmt == EXIF_RATIONAL && count == 3) {
 				metadata.Add(tag == 2 ? "GPSLatitude" : "GPSLongitude",
 					ExifF5(data + 0, end) + ExifF5(data + 8, end) / 60 + ExifF5(data + 16, end) / 3600);
@@ -405,7 +495,13 @@ void JPGRaster::Data::ScanExifData(const char *begin, const char *end)
 Value JPGRaster::Data::GetMetaData(String id)
 {
 	ScanMetaData();
-	return metadata.Get(id, Value());
+	// Case rule (task 47c): registry stores ORIGINAL case; queries compare
+	// case-insensitively; the first lowercase-equal entry wins.
+	String lid = ToLower(id);
+	for(int i = 0; i < metadata.GetCount(); i++)
+		if(ToLower(metadata.GetKey(i)) == lid)
+			return metadata[i];
+	return Value();
 }
 
 void JPGRaster::Data::EnumMetaData(Vector<String>& id_list)
@@ -458,7 +554,7 @@ String JPGRaster::Data::GetThumbnail()
 		}
 		p += 12;
 	}
-	return offset && len && begin + offset + len < end ? String(begin + offset, len) : String();
+	return offset && len && begin + offset + len <= end ? String(begin + offset, len) : String();   // task 48: <= - the thumbnail MAY end exactly at the APP1 payload end; strict < returned empty for every last-item thumbnail
 }
 
 bool JPGRaster::Data::Init()
@@ -741,3 +837,5 @@ INITIALIZER(JPGRaster)
 }
 
 }
+
+#endif

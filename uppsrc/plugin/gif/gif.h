@@ -3,10 +3,37 @@
 
 #include <Draw/Draw.h>
 
+#if defined(PLATFORM_WIN32) && defined(flagWIC)
+// WIC backend: GIF support served by plugin/wic. GIFRaster is an alias of
+// the universal WICRaster, and GIFEncoder shims the plugin/gif option
+// interface onto WICGIFEncoder (IgnoreAlpha is accept-and-ignore by
+// design: WIC's quantizer owns the transparent-index choice - documented
+// deviation; Comment is best-effort - see wic.h).
+#include <plugin/wic/wic.h>
+#endif
 
 namespace Upp {
-	
-INITIALIZE(GifRaster)
+
+#if defined(PLATFORM_WIN32) && defined(flagWIC)
+
+using GIFRaster = WICRaster;
+
+class GIFEncoder : public WICGIFEncoder {
+public:
+	GIFEncoder(bool ignore_alpha = false, String comment = Null)
+		: WICGIFEncoder()
+	{
+		if(!IsNull(comment))
+			WICGIFEncoder::Comment(comment);
+	}
+
+	GIFEncoder&  IgnoreAlpha(bool ia = true)   { return *this; }  // no-op
+	GIFEncoder&  Comment(String c)             { WICGIFEncoder::Comment(c); return *this; }
+};
+
+#else
+
+INITIALIZE(GifRaster);
 
 class GIFRaster : public StreamRaster {
 public:
@@ -24,16 +51,16 @@ public:
 	virtual const RasterFormat *GetFormat();
 	virtual int                GetPaletteCount();
 	virtual RGBA               *GetPalette();
-	
+
 	virtual int                GetPageCount();
 	virtual int                GetActivePage() const;
 	virtual void               SeekPage(int n);
 	virtual int                GetPageAspect(int n);
 	virtual int                GetPageDelay(int n);
 	virtual Rect               GetPageRect(int n);
-	virtual int				   GetPageDisposal(int n);
+	virtual int                GetPageDisposal(int n);
 
-private: 
+private:
 	bool                       Init();
 };
 
@@ -57,6 +84,8 @@ private:
 	bool         ignore_alpha;
 	String       comment;
 };
+
+#endif // WIC
 
 }
 

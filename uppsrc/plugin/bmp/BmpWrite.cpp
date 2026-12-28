@@ -1,3 +1,4 @@
+#if !defined(flagWIC) || !defined(flagWIN32)
 #include "bmp.h"
 
 namespace Upp {
@@ -85,3 +86,5 @@ void BMPEncoder::WriteLineRaw(const byte *s)
 }
 
 }
+
+#endif

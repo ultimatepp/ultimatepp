@@ -3,8 +3,32 @@
 
 #include <Draw/Draw.h>
 
+#if defined(PLATFORM_WIN32) && defined(flagWIC)
+// WIC backend: BMP support served by plugin/wic. BMPRaster is an alias of
+// the universal WICRaster, and BMPEncoder shims the plugin/bmp option
+// interface onto WICBMPEncoder (Bpp is native; 16-bpp maps to 24 - WIC's
+// BMP codec has no 16-bpp encode format, documented deviation; Mono keeps
+// the gray-ramp behavior). ICO support (ReadIcon/WriteIcon) is a
+// different container handled exclusively here, unaffected by the backend.
+#include <plugin/wic/wic.h>
+#endif
+
 namespace Upp {
-	
+
+#if defined(PLATFORM_WIN32) && defined(flagWIC)
+
+using BMPRaster = WICRaster;
+
+class BMPEncoder : public WICBMPEncoder {
+public:
+	BMPEncoder(int _bpp = 24, bool gs = false)  : WICBMPEncoder(_bpp, gs) {}
+
+	BMPEncoder& Bpp(int _bpp)                   { WICBMPEncoder::Bpp(_bpp); return *this; }
+	BMPEncoder& Mono(bool gs = true)            { WICBMPEncoder::Mono(gs); return *this; }
+};
+
+#else
+
 INITIALIZE(BMPRaster);
 
 class BMPRaster : public StreamRaster {
@@ -52,6 +76,8 @@ public:
 
 	BMPEncoder(int _bpp = 24, bool gs = false) { bpp = _bpp; grayscale = gs; }
 };
+
+#endif // WIC
 
 enum {
 	WI_MONO   = 0x01,

@@ -2,19 +2,24 @@ description "PNG image file format U++ encapsulation\3770,128,128";
 
 options(BUILDER_OPTION) NOWARNINGS;
 
+acceptflags
+	WIC;
+
 uses
 	Core,
 	Draw;
 
-library(WIN32 !MSC) png16;
+uses(WIN32 WIC) plugin/wic;
 
-library(WIN32 MSC) libpng16;
+library(WIN32 !MSC !WIC) png16;
+
+library(WIN32 MSC !WIC) libpng16;
 
 library(OSX) png;
 
 pkg_config(POSIX !OSX !STATIC_PNG) libpng;
 
-external_dependency(VCPKG) libpng;
+external_dependency(VCPKG !WIC) libpng;
 
 external_dependency(DPKG) libpng-dev;
 

@@ -1,7 +1,12 @@
 description "GIF image file format\3770,128,128";
 
+acceptflags
+	WIC;
+
 uses
 	Draw;
+
+uses(WIN32 WIC) plugin/wic;
 
 file
 	gif.h,
