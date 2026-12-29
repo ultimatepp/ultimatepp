@@ -161,6 +161,13 @@ void TopWindow::Open(Ctrl *owner)
 	state = OVERLAPPED;
 	SetMode(q);
 	SyncTopMost();
+	if(!owner && q != MINIMIZED) {
+		Ptr<Ctrl> wnd = this;
+		PostCallback([wnd] {
+			if(wnd && wnd->IsOpen())
+				wnd->SetWndForeground();
+		});
+	}
 }
 
 void TopWindow::Open()
